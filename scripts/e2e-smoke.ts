@@ -239,6 +239,30 @@ try {
   assert.equal(settled.length, 2);
   assert.ok(settled.every((t) => !/status unknown/.test(t)));
   console.log('PASS figures are paired across renumbering and a re-rendered figure is reported as changed');
+
+  assert(await page.evaluate(() => {
+    const entry = [...document.querySelectorAll('.chg.fig')].find(e => e.querySelector('.badge')?.textContent === 'Figure changed');
+    const compare = entry?.querySelector<HTMLButtonElement>('button.link');
+    compare?.click();
+    return !!compare;
+  }), 'Changed figure has a Compare button');
+
+  const waitForImages = async (selector: string, count: number) => {
+    await page.waitForFunction(async (selector, count) => {
+      const images = [...document.querySelectorAll<HTMLImageElement>(selector)];
+      if (images.length !== count) return false;
+      await Promise.all(images.map(image => image.decode()));
+      return images.every(image => image.naturalWidth > 0 && image.naturalHeight > 0);
+    }, { timeout: 15_000 }, selector, count);
+  };
+  await waitForImages('.modal .side-by-side img', 2);
+  await clickText('.modal [role="tab"]', 'Difference');
+  await waitForImages('.modal .single img[alt^="Difference of "]', 1);
+  await page.click('.modal button[title="Close (Esc)"]');
+  await page.waitForSelector('.modal', { hidden: true });
+  await page.waitForSelector('.change-list .chg.fig', { visible: true });
+  console.log('PASS Compare shows both figures, renders their difference and closes back to the viewer');
+
   await clickText('.tabs button', 'Comments');
 
   await page.click('.chg.cmt .x.del');

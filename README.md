@@ -108,7 +108,8 @@ GitHub Actions checks pushes to `main` and pull requests with TypeScript, public
 tests, a production build and a Firefox smoke test. The smoke test creates its
 own invented PDFs (with figures, captions, numbered equations and a table) and
 checks text/number changes, figure and equation pairing across renumbering, saved comments, reload, worker cleanup,
-retrying failed loads and clearing stored data. Only successful checks on `main`
+retrying failed loads and clearing stored data. It also opens the changed figure,
+checks the side-by-side and Difference images, and closes the dialog. Only successful checks on `main`
 deploy to GitHub Pages; pull requests have read-only repository permissions.
 
 The public suite also generates small PDFs in memory to check exact text and

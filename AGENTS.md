@@ -62,7 +62,8 @@ npx tsx scripts/e2e-export.ts <url> <out-dir> old.pdf new.pdf       # writes exp
   text/number changes, comment persistence, retrying failed loads, worker cleanup, comparison-local
   undo and deletion of stored data. Its PDFs have three invented figures (one new, one
   re-rendered, one unchanged, all renumbered); the first run injects a render
-  failure, the run after the reload renders for real. A fourth page has numbered
+  failure. After reload the test opens the changed figure, checks both side-by-side images
+  and the Difference image decode, and closes the dialog. A fourth page has numbered
   display equations (v2 inserts one) and a ruled table with a changed value. Only `main` deploys, after checks pass.
 - `test/pipeline.test.ts` generates small PDFs in memory and checks extraction
   through alignment (exact edits, reflow, renumbering, moves, removed pages,
