@@ -5,6 +5,10 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+    inputs:
+      release_base:
+        description: 'Optional commit SHA immediately before the range of releases to recover'
+        type: string
 
 permissions:
   contents: read
@@ -41,7 +45,7 @@ jobs:
           path: dist
 
   release:
-    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || inputs.release_base != '')
     needs: build
     runs-on: ubuntu-latest
     permissions:
@@ -54,7 +58,7 @@ jobs:
       - name: Publish releases for this push
         env:
           GH_TOKEN: ${{ github.token }}
-          BEFORE: ${{ github.event.before }}
+          BEFORE: ${{ github.event.before || inputs.release_base }}
         run: bash scripts/release-main.sh "$BEFORE" "$GITHUB_SHA"
 
   deploy:

@@ -261,12 +261,8 @@ try {
 
   await clickText('.tabs button', 'Comments');
   const review = '## Round 1\n\nL5: "amber" -> "cobalt"\nL9: Please check the block count.\n';
-  await page.$eval('.comments textarea', (el, text) => {
-    (el as HTMLTextAreaElement).value = text;
-    el.dispatchEvent(new Event('input', { bubbles: true }));
-  }, review);
-  await page.waitForSelector('.comments .btn.primary:not(:disabled)');
-  await clickText('.comments .btn.primary', 'Use these comments');
+  await page.locator('.comments textarea').fill(review);
+  await page.locator('.comments .btn.primary').click();
   await page.waitForFunction(() => document.querySelectorAll('.chg.cmt').length === 2);
   await page.click('.chg.cmt .done-box');
   await saved(review, 1);

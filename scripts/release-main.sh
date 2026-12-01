@@ -2,6 +2,7 @@
 set -euo pipefail
 
 before=${1:?Pass the main branch tip before the push}
+[[ "$before" =~ ^[0-9a-f]{40}$ ]] || { echo "Expected a full commit SHA for the release base" >&2; exit 1; }
 head=$(git rev-parse "${2:?Pass the main branch tip after the push}^{commit}")
 temp=$(mktemp -d)
 trap 'rm -rf "$temp"' EXIT
@@ -9,6 +10,7 @@ notes="$temp/notes.md"
 
 # A push can introduce several commits. Follow main's first-parent history so
 # a merge gets a release without also releasing each commit on its side branch.
+git merge-base --is-ancestor "$before" "$head"
 git rev-list --first-parent --reverse "$before..$head" > "$temp/commits"
 while IFS= read -r commit; do
   version=$(git show "$commit:package.json" | node -p 'JSON.parse(require("node:fs").readFileSync(0)).version')

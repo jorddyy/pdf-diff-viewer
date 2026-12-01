@@ -259,7 +259,9 @@ Key decisions (and why):
   from the matching changelog section. Other commits use `main-<full SHA>`
   and take their notes from the commit message. To publish a new numbered
   version, bump the package version and move the Unreleased entries into the
-  corresponding changelog section in the same commit.
+  corresponding changelog section in the same commit. To recover a missed
+  release range, run CI and GitHub Pages on `main` with `release_base` set to
+  the full SHA immediately before the first missing release.
 
 ## Conventions
 
