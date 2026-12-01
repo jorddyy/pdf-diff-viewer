@@ -261,7 +261,9 @@ Key decisions (and why):
   version, bump the package version and move the Unreleased entries into the
   corresponding changelog section in the same commit. To recover a missed
   release range, run CI and GitHub Pages on `main` with `release_base` set to
-  the full SHA immediately before the first missing release.
+  the full SHA immediately before the first missing release. GitHub may
+  require a maintainer to push the release tag first if the target commit
+  has different workflow files from the current default branch.
 
 ## Conventions
 

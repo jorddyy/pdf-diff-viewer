@@ -26,9 +26,11 @@ while IFS= read -r commit; do
     git log -1 --format='%s%n%n%b%nCommit: `%H`' "$commit" > "$notes"
   fi
 
+  target=(--target "$commit")
   if git show-ref --verify --quiet "refs/tags/$tag"; then
     tagged=$(git rev-parse "refs/tags/$tag^{commit}")
     [[ "$tagged" == "$commit" ]] || { echo "$tag already points to $tagged" >&2; exit 1; }
+    target=(--verify-tag)
   fi
   if gh release view "$tag" --json tagName --jq .tagName >/dev/null 2>&1; then
     continue
@@ -39,5 +41,5 @@ while IFS= read -r commit; do
     current=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)
     [[ "$commit" != "$current" ]] || latest=true
   fi
-  gh release create "$tag" --target "$commit" --title "$title" --notes-file "$notes" --latest="$latest"
+  gh release create "$tag" "${target[@]}" --title "$title" --notes-file "$notes" --latest="$latest"
 done < "$temp/commits"
