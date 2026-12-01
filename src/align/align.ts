@@ -1,6 +1,8 @@
 import type { DocModel, Rect } from '../extract/types';
 import { unionAll } from '../extract/geometry';
 import { digitSkeleton } from '../extract/normalize';
+import { continuedFigures, figureRoots } from './continuedFigures';
+import { repeatedFigurePairs } from './repeatedFigures';
 import { diffSeq, type Op } from './diff';
 import { intern, tokenize, type Token } from './tokens';
 
@@ -57,6 +59,7 @@ export interface Alignment {
   aChange: Int32Array;
   bChange: Int32Array;
   changes: Change[];
+  contextualFigures?: [number, number][];
 }
 
 const REF_WORD = /^(fig(ure)?s?|tab(le)?s?|eqs?|equations?|sec(tion)?s?|refs?|app(endix)?|appendices|chapters?|lines?|l)\.?$/i;
@@ -299,7 +302,8 @@ export function alignDocs(A: DocModel, B: DocModel): Alignment {
   const segs: Segment2[] = [body, run(sA.notes, sB.notes)];
   const pairedA = new Set<number>();
   const pairedB = new Set<number>();
-  for (const [x, y] of pairFloats(A, B, tokensA, tokensB, sA.floats, sB.floats)) {
+  const { floats, contextualFigures } = pairFloats(A, B, tokensA, tokensB, aToB, sA.floats, sB.floats);
+  for (const [x, y] of floats) {
     segs.push(run(sA.floats.get(x)!, sB.floats.get(y)!));
     pairedA.add(x);
     pairedB.add(y);
@@ -389,14 +393,14 @@ export function alignDocs(A: DocModel, B: DocModel): Alignment {
   for (let t = 0; t < aChange.length; t++) if (aChange[t] >= 0) aChange[t] = remap.get(aChange[t])!;
   for (let t = 0; t < bChange.length; t++) if (bChange[t] >= 0) bChange[t] = remap.get(bChange[t])!;
 
-  return { aLabel: A.label, bLabel: B.label, tokensA, tokensB, aToB, bToA, aState, bState, aChange, bChange, changes };
+  return { aLabel: A.label, bLabel: B.label, tokensA, tokensB, aToB, bToA, aState, bState, aChange, bChange, changes, contextualFigures };
 }
 
 /**
  * Pair the floats of two versions by content (shared words, identical
  * figure graphics), preferring the same relative position and number.
  */
-function pairFloats(A: DocModel, B: DocModel, tokensA: Token[], tokensB: Token[], fa: Map<number, number[]>, fb: Map<number, number[]>): [number, number][] {
+function pairFloats(A: DocModel, B: DocModel, tokensA: Token[], tokensB: Token[], aToB: Int32Array, fa: Map<number, number[]>, fb: Map<number, number[]>) {
   const bag = (tokens: Token[], idx: number[]) => {
     const m = new Map<string, number>();
     for (const i of idx) {
@@ -406,34 +410,79 @@ function pairFloats(A: DocModel, B: DocModel, tokensA: Token[], tokensB: Token[]
     }
     return m;
   };
-  const listA = [...fa].map(([o, idx], k) => ({ o, bag: bag(tokensA, idx), n: idx.length, rel: k / Math.max(1, fa.size - 1) }));
-  const listB = [...fb].map(([o, idx], k) => ({ o, bag: bag(tokensB, idx), n: idx.length, rel: k / Math.max(1, fb.size - 1) }));
+  const nextA = continuedFigures(A);
+  const nextB = continuedFigures(B);
+  const rootsA = figureRoots(nextA);
+  const rootsB = figureRoots(nextB);
+  const logical = (floats: Map<number, number[]>, roots: Map<number, number>, tokens: Token[]) => {
+    const groups = new Map<number, number[]>();
+    for (const [o, idx] of floats) {
+      const root = roots.get(o) ?? o;
+      groups.set(root, [...(groups.get(root) ?? []), ...idx]);
+    }
+    return [...groups].map(([o, idx], k) => ({ o, bag: bag(tokens, idx), n: idx.length, rel: k / Math.max(1, groups.size - 1) }));
+  };
+  const listA = logical(fa, rootsA, tokensA);
+  const listB = logical(fb, rootsB, tokensB);
   const cands: { a: number; b: number; score: number }[] = [];
+  const allHashes = (doc: DocModel, roots: Map<number, number>) => {
+    const result = new Map<number, Set<string>>();
+    const owners = new Map<string, Set<number>>();
+    for (const o of doc.objects) if (o.kind === 'figure') for (const h of o.hashes) {
+      if (!h) continue;
+      const root = roots.get(o.id) ?? o.id;
+      if (!result.has(root)) result.set(root, new Set());
+      result.get(root)!.add(h);
+      if (!owners.has(h)) owners.set(h, new Set());
+      owners.get(h)!.add(root);
+    }
+    return { result, owners };
+  };
+  const hashesA = allHashes(A, rootsA);
+  const hashesB = allHashes(B, rootsB);
+  const usedA = new Set(nextA.values());
+  const usedB = new Set(nextB.values());
   for (const x of listA) {
+    if (usedA.has(x.o)) continue;
     const oa = A.objects[x.o];
     for (const y of listB) {
       const ob = B.objects[y.o];
-      if (oa.kind !== ob.kind) continue;
+      if (oa.kind !== ob.kind || usedB.has(y.o)) continue;
       let inter = 0;
       for (const [k, c] of x.bag) inter += Math.min(c, y.bag.get(k) ?? 0);
       let score = (2 * inter) / (x.n + y.n);
-      if (oa.kind === 'figure' && oa.hashes.some((h) => h && ob.hashes.includes(h))) score += 0.3;
+      if (oa.kind === 'figure' && [...hashesA.result.get(x.o) ?? []].some((h) => hashesB.result.get(y.o)?.has(h) && hashesA.owners.get(h)?.size === 1 && hashesB.owners.get(h)?.size === 1)) score += 0.3;
       if (oa.number === ob.number) score += 0.02;
       score -= 0.05 * Math.abs(x.rel - y.rel);
       cands.push({ a: x.o, b: y.o, score });
     }
   }
   cands.sort((x, y) => y.score - x.score);
-  const usedA = new Set<number>();
-  const usedB = new Set<number>();
-  const out: [number, number][] = [];
-  for (const c of cands) {
-    if (c.score < 0.4 || usedA.has(c.a) || usedB.has(c.b)) continue;
-    usedA.add(c.a);
-    usedB.add(c.b);
-    out.push([c.a, c.b]);
+  function select(preferred: [number, number][]) {
+    const takenA = new Set(preferred.map(([a]) => a));
+    const takenB = new Set(preferred.map(([, b]) => b));
+    const pairs = [...preferred];
+    for (const c of cands) {
+      if (c.score < 0.4 || takenA.has(c.a) || takenB.has(c.b)) continue;
+      takenA.add(c.a);
+      takenB.add(c.b);
+      pairs.push([c.a, c.b]);
+    }
+    return pairs;
   }
-  return out;
+  const initial = select([]);
+  const hasConflict = (id: number, other: number, from: typeof hashesA, to: typeof hashesB) =>
+    [...from.result.get(id) ?? []].some(h => from.owners.get(h)?.size === 1 && to.owners.get(h)?.size === 1 && !to.result.get(other)?.has(h));
+  const contextualFigures = repeatedFigurePairs(A, B, rootsA, rootsB, tokensA, tokensB, aToB, initial)
+    .filter(([a, b]) => fa.has(a) && fb.has(b) && !hasConflict(a, b, hashesA, hashesB) && !hasConflict(b, a, hashesB, hashesA));
+  const out = contextualFigures.length ? select(contextualFigures) : initial;
+  // Appending the next pair also visits it, following continuations of any length.
+  for (const [a, b] of out) {
+    const x = nextA.get(a);
+    const y = nextB.get(b);
+    if (x !== undefined && y !== undefined && fa.has(x) && fb.has(y)) out.push([x, y]);
+  }
+  return { floats: out, contextualFigures };
 }
 
 interface Move {

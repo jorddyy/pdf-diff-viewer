@@ -64,7 +64,11 @@ npx tsx scripts/e2e-export.ts <url> <out-dir> old.pdf new.pdf       # writes exp
   re-rendered, one unchanged, all renumbered); the first run injects a render
   failure. After reload the test opens the changed figure, checks both side-by-side images
   and the Difference image decode, and closes the dialog. A fourth page has numbered
-  display equations (v2 inserts one) and a ruled table with a changed value. Only `main` deploys, after checks pass.
+  display equations (v2 inserts one) and a ruled table with a changed value.
+  Pages five and six exercise one figure with an unchanged panel crossing
+  the page break, a visual edit and a new panel. The dialog checks both the
+  page labels and decoded images, including Difference mode. The final pages
+  verify that an edited drawing pairs correctly after an unrelated insertion. Only `main` deploys, after checks pass.
 - `test/pipeline.test.ts` generates small PDFs in memory and checks extraction
   through alignment (exact edits, reflow, renumbering, moves, removed pages,
   figures with captions, numbered equations, ruled tables),
@@ -92,7 +96,7 @@ scripts and tests (`scripts/node-pdf.ts` provides pdf.js legacy build + zlib).
 | Lines | `src/extract/lines.ts` | numbered baselines anchor lines; sub/superscripts attach to the nearest main row; `√` is shifted onto its radicand's baseline. Footnote marks become words of their own (`RawWord.note`, compared as `#fn`); stacked scripts are read run by run (the one starting further left first, the upper one on a tie: `4.52+0.31−0.27`, not `4.52+0−0..3127`) |
 | Structure | `src/extract/structure.ts` | headers/footers, TOC, footnotes (`markFootnotes`: small unnumbered lines at the page bottom from the first footnote mark), captions, figures (graphics under/over captions), tables (rules; a long table without inner rules is bridged when every line between has columns), numbered equations, sections from the PDF outline |
 | Document | `src/extract/document.ts` | orchestrates the above into `DocModel` (`src/extract/types.ts`). Sideways pages are analysed in their turned frame and `turnBack` maps every box back to the page as displayed. Text in fonts that only plots on the page use is dropped within 60 pt of a graphic (hidden tick labels of cropped panels) |
-| Tokens | `src/align/tokens.ts` | reading-order words, hyphenation undone, thin-space digit groups merged (`497 052` = `497052`) |
+| Tokens | `src/align/tokens.ts` | reading-order words, hyphenation undone, decorative leader dots before a TOC destination skipped, thin-space digit groups merged (`497 052` = `497052`) |
 | Diff | `src/align/diff.ts` | unique 4-shingle anchors (LIS) + exact LCS in gaps (≤ `MAX_CELLS`), recursive unique-token anchors for big gaps |
 | Changes | `src/align/align.ts` | Running text, footnotes and floats (captions, table contents) are separate streams: floats are paired by content (`pairFloats`) and aligned pair by pair, so LaTeX float placement never shows as a move. Moved blocks (running text only) are merged (`mergeMoves`), refined and grown over identical words at their edges, carrying `move` info for the list. Differences only in glyph composition (`̸=`/`≠`) or in spacing next to a math accent are not changes; other spacing edits (`Run2` → `Run 2`) are. Grouping (bridges ≤ 3 equal tokens), classes `text`/`numeric`/`equation`/`renumber`/`toc` (`equation` = text edits inside a display equation; pure number changes there stay `numeric`), snippets for the list |
 | Objects | `src/align/objects.ts` | figure/table/equation matching: caption-token votes (an extended caption still counts with ≥ 5 shared words and ≥ 35 % of the shorter caption), then fingerprints, then a similar-wording pass (Dice ≥ 0.4, order kept), then same number **only if** `unrelated()` is false, then same-page position; section matching. `matchObjects(A, B, al, overrides)` takes the user's `PairOverride`s (kind + number, per `oldHash:newHash`, stored in the workspace): forced pairs, or "no counterpart"; edited through `ui/PairDialog.tsx` ("Wrong pair?" / "Pair with…" on the selected figure or renumbering entry). They change figure comparison and renumbering, not the caption text diff, which comes from `pairFloats` |
@@ -192,6 +196,23 @@ Key decisions (and why):
 
 - **Tabs by name in scripts.** The sidebar tabs are Changes / Contents /
   Comments; e2e scripts must find them by text, not by index.
+- Repeated figure numbers on consecutive pages link continuation pages to
+  their first figure (`src/align/continuedFigures.ts`). Captions align by
+  continuation order. Graphics use one ObjectMatch for the whole figure.
+  Part indices address `figurePanels(doc, match, side)` in reading order.
+  Each crop retains its own page for decisions, rendering, marks and exports.
+  Caption and fingerprint evidence on continuation pages contributes to the parent.
+  For repeated multipart captions, `align/repeatedFigures.ts` compares the
+  proximity of independently aligned prose to each occurrence. A remaining
+  occurrence needs paired figures on both sides in reading order. Both float
+  alignment and object matching use the result. Unique shared fingerprints
+  and explicit figure pairing overrides take precedence over this evidence.
+  Ordered exact panel fingerprints anchor gaps on single and multi-page figures.
+  Surplus copies of shared fingerprints stay separate. Unequal gaps require a
+  clear mutual visual match at thumbnail resolution (up to 64 combinations).
+  Unresolved alternatives appear separately in the dialog and highlights.
+- On a contents page, aligned destination page numbers also identify entries
+  without dot leaders, including the final line of a wrapped entry.
 - **Same number is weak evidence.** Figures, tables and equations of two
   versions often keep a number while the content changed or moved
   (`unrelated()` in `objects.ts`): figures/tables need caption similarity ≥ 0.3,

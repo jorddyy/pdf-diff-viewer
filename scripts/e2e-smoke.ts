@@ -16,12 +16,15 @@ for (const version of [1, 2]) {
   const pdf = await PDFDocument.create();
   const font = await pdf.embedFont(StandardFonts.Helvetica);
   // Invented drawings as form XObjects, like \includegraphics of a PDF plot.
-  const drawing = async (shape: 'bar' | 'ring' | 'cross', barWidth = 45) => {
+  const drawing = async (shape: 'bar' | 'ring' | 'ring-mark' | 'cross', barWidth = 45) => {
     const art = await PDFDocument.create();
     const sheet = art.addPage([150, 100]);
     const color = rgb(0.2, 0.3, 0.4);
     if (shape === 'bar') sheet.drawRectangle({ x: 10, y: 10, width: barWidth, height: 70, color });
-    if (shape === 'ring') sheet.drawCircle({ x: 75, y: 50, size: 35, borderColor: color, borderWidth: 6 });
+    if (shape === 'ring' || shape === 'ring-mark') {
+      sheet.drawCircle({ x: 75, y: 50, size: 35, borderColor: color, borderWidth: 6 });
+      if (shape === 'ring-mark') sheet.drawRectangle({ x: 67, y: 42, width: 16, height: 16, color });
+    }
     if (shape === 'cross') {
       sheet.drawLine({ start: { x: 10, y: 10 }, end: { x: 140, y: 90 }, thickness: 5, color });
       sheet.drawLine({ start: { x: 10, y: 90 }, end: { x: 140, y: 10 }, thickness: 5, color });
@@ -89,6 +92,45 @@ for (const version of [1, 2]) {
       if (i === 0) { y -= 6; rule(y); }
     });
     rule(y - 8);
+  }
+  // Pages 5–6: one logical figure with the same number on consecutive pages.
+  // A tile moves from the first page to the second, another is edited, and v2 adds one.
+  const splitNumber = version === 1 ? 3 : 4;
+  const splitCaption = `Figure ${splitNumber}: An invented sequence of patterned tiles.`;
+  {
+    const page = pdf.addPage([595, 842]);
+    const tiles = version === 1
+      ? [{ shape: 'bar' as const, width: 60, x: 85 }, { shape: 'ring' as const, width: 0, x: 330 }]
+      : [{ shape: 'ring-mark' as const, width: 0, x: 85 }];
+    for (const tile of tiles) page.drawPage(await drawing(tile.shape, tile.width), { x: tile.x, y: 560, width: 175, height: 115 });
+    page.drawText(splitCaption, { x: 65, y: 520, size: 9, font });
+  }
+  {
+    const page = pdf.addPage([595, 842]);
+    const tiles = version === 1
+      ? [{ shape: 'bar' as const, width: 80, x: 85, y: 560 }]
+      : [{ shape: 'bar' as const, width: 60, x: 85, y: 560 }, { shape: 'bar' as const, width: 80, x: 330, y: 560 }, { shape: 'cross' as const, width: 0, x: 85, y: 340 }];
+    for (const tile of tiles) page.drawPage(await drawing(tile.shape, tile.width), { x: tile.x, y: tile.y, width: 175, height: 115 });
+    page.drawText(`${splitCaption} Continued on this page.`, { x: 65, y: 285, size: 9, font });
+  }
+  // Pages 7–8: the exact bar anchors the end, but cannot decide which earlier
+  // panel should pair with the edited ring. That requires visual evidence.
+  const ambiguousNumber = version === 1 ? 4 : 5;
+  const ambiguousCaption = `Figure ${ambiguousNumber}: An invented display of simple symbols.`;
+  {
+    const page = pdf.addPage([595, 842]);
+    const panels = version === 1
+      ? [{ shape: 'ring' as const, x: 85 }, { shape: 'bar' as const, x: 330 }]
+      : [{ shape: 'cross' as const, x: 85 }, { shape: 'ring-mark' as const, x: 330 }];
+    for (const panel of panels) page.drawPage(await drawing(panel.shape), { x: panel.x, y: 560, width: 175, height: 115 });
+    page.drawText(ambiguousCaption, { x: 65, y: 520, size: 9, font });
+  }
+  {
+    const page = pdf.addPage([595, 842]);
+    if (version === 2) {
+      page.drawPage(await drawing('bar'), { x: 85, y: 560, width: 175, height: 115 });
+      page.drawText(`${ambiguousCaption} Continued on this page.`, { x: 65, y: 520, size: 9, font });
+    }
   }
   const file = path.join(dir, `synthetic.v${version}.pdf`);
   await fs.writeFile(file, await pdf.save());
@@ -209,11 +251,12 @@ try {
   // A new figure, and the old first figure now numbered 2. The unchanged ring is only a renumbering.
   const figureEntries = () => page.$$eval('.chg.fig', (es) => es.map((e) => e.textContent ?? ''));
   const entries = await figureEntries();
-  assert.equal(entries.length, 2);
+  assert.equal(entries.length, 4);
   assert.match(entries.find((t) => t.includes('New in this version')) ?? '', /Figure 1/);
   const pair = entries.find((t) => t.includes('Figure 1 → Figure 2')) ?? '';
   assert.match(pair, /change status unknown/);
   assert.doesNotMatch(pair, /Figure changed/i);
+  assert.match(entries.find((t) => t.includes('Figure 3 → Figure 4')) ?? '', /change status unknown/);
   console.log('PASS a figure rendering failure stays unknown with a visible note');
 
   await clickText('.tabs button', 'Comments');
@@ -234,10 +277,11 @@ try {
   // After the reload nothing blocks rendering: the re-rendered bars are compared and reported as changed.
   await clickText('.tabs button', 'Changes');
   await page.waitForFunction(() => [...document.querySelectorAll('.chg.fig')].some((e) => /Figure 1 → Figure 2/.test(e.textContent ?? '') && /changed/i.test(e.querySelector('.badge')?.textContent ?? '')));
-  assert.equal(await page.$('.note'), null, 'No failure note once figures can be compared');
+  await page.waitForFunction(() => !document.querySelector('.note'));
   const settled = await page.$$eval('.chg.fig', (es) => es.map((e) => e.textContent ?? ''));
-  assert.equal(settled.length, 2);
+  assert.equal(settled.length, 4);
   assert.ok(settled.every((t) => !/status unknown/.test(t)));
+  assert.match(settled.find((t) => t.includes('Figure 3 → Figure 4')) ?? '', /changed/i);
   console.log('PASS figures are paired across renumbering and a re-rendered figure is reported as changed');
 
   assert(await page.evaluate(() => {
@@ -262,6 +306,44 @@ try {
   await page.waitForSelector('.modal', { hidden: true });
   await page.waitForSelector('.change-list .chg.fig', { visible: true });
   console.log('PASS Compare shows both figures, renders their difference and closes back to the viewer');
+
+  assert(await page.evaluate(() => {
+    const entry = [...document.querySelectorAll('.chg.fig')].find((e) => e.textContent?.includes('Figure 3 → Figure 4'));
+    const compare = entry?.querySelector<HTMLButtonElement>('button.link');
+    compare?.click();
+    return !!compare;
+  }), 'Split figure has a Compare button');
+  await page.waitForFunction(() => document.querySelectorAll('.modal .pair-view:not(.loading)').length === 2);
+  const visibleStates = await page.$$eval('.modal .pair-view .pstate', (es) => es.map((e) => e.textContent?.trim()));
+  assert.deepEqual(visibleStates.sort(), ['changed', 'new']);
+  await waitForImages('.modal .side-by-side img', 3);
+  await clickText('.modal button', 'Show 2 unchanged panels');
+  await page.waitForFunction(() => document.querySelectorAll('.modal .pair-view:not(.loading)').length === 4);
+  await waitForImages('.modal .side-by-side img', 7);
+  const panelInfo = await page.$$eval('.modal .pair-view figcaption', (es) => es.map((e) => e.textContent ?? ''));
+  assert.equal(panelInfo.filter((t) => t.includes('unchanged')).length, 2);
+  assert.ok(panelInfo.some((t) => /p\.5 → p\.6.*unchanged/.test(t)), panelInfo.join('\n'));
+  assert.ok(panelInfo.some((t) => /p\.6 → p\.6.*unchanged/.test(t)), panelInfo.join('\n'));
+  assert.ok(panelInfo.some((t) => /— → p\.6.*new/.test(t)), panelInfo.join('\n'));
+  await clickText('.modal [role="tab"]', 'Difference');
+  await waitForImages('.modal .single img[alt^="Difference of "]', 3);
+  await page.click('.modal button[title="Close (Esc)"]');
+  await page.waitForSelector('.modal', { hidden: true });
+  console.log('PASS multi-page figure keeps moved, edited and new panels with decoded images and differences');
+
+  assert(await page.evaluate(() => {
+    const entry = [...document.querySelectorAll('.chg.fig')].find(e => e.textContent?.includes('Figure 4 → Figure 5'));
+    const compare = entry?.querySelector<HTMLButtonElement>('button.link');
+    compare?.click();
+    return !!compare;
+  }), 'The figure with an inserted first panel has a Compare button');
+  await waitForImages('.modal .side-by-side img', 3);
+  const labels = await page.$$eval('.modal .pair-view figcaption', es => es.map(e => e.textContent ?? ''));
+  assert.ok(labels.some(t => /Panel \(a\).*— → p\.7.*new/.test(t)), labels.join('\n'));
+  assert.ok(labels.some(t => /Panel \(b\).*p\.7 → p\.7.*changed/.test(t)), labels.join('\n'));
+  await page.click('.modal button[title="Close (Esc)"]');
+  await page.waitForSelector('.modal', { hidden: true });
+  console.log('PASS the edited ring pairs with its original and the inserted cross is new');
 
   await clickText('.tabs button', 'Comments');
 

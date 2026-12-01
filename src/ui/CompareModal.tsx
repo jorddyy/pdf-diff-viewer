@@ -13,7 +13,7 @@ export interface RegionRef {
 export interface ComparePair {
   label: string;
   /** Panel state, if known (figures). */
-  status?: 'same' | 'changed' | 'new' | 'removed' | 'pending';
+  status?: 'same' | 'changed' | 'new' | 'removed' | 'unpaired' | 'pending';
   /** Fraction of ink that differs. */
   diff?: number | null;
   a: RegionRef | null;
@@ -28,7 +28,7 @@ export interface CompareRequest {
 }
 
 type Mode = 'side' | 'blink' | 'diff' | 'swipe';
-const STATE_TEXT = { same: 'unchanged', changed: 'changed', new: 'new', removed: 'removed' } as const;
+const STATE_TEXT = { same: 'unchanged', changed: 'changed', new: 'new', removed: 'removed', unpaired: 'unpaired' } as const;
 const MODES: [Mode, string][] = [
   ['side', 'Side by side'],
   ['blink', 'Blink'],
@@ -98,7 +98,7 @@ export function CompareModal({ req, onClose }: { req: CompareRequest; onClose: (
   // Blink, difference and swipe need both versions of a panel.
   const comparable = req.pairs.some((p) => p.a && p.b);
   // Changed, new and removed panels first; unchanged panels only on request.
-  const order = { changed: 0, new: 1, removed: 2, pending: 3, same: 4 } as const;
+  const order = { changed: 0, new: 1, removed: 2, unpaired: 3, pending: 4, same: 5 } as const;
   const sorted = [...req.pairs].sort((x, y) => order[x.status ?? 'changed'] - order[y.status ?? 'changed']);
   const same = sorted.filter((p) => p.status === 'same');
   const shown = showSame || same.length === sorted.length ? sorted : sorted.filter((p) => p.status !== 'same');
@@ -212,6 +212,7 @@ function PairView({ pair, panels, diffs, mode, aLabel, bLabel }: { pair: Compare
     <figure class="pair-view">
       <figcaption>
         {pair.label}
+        <span class="small"> {pair.a ? `p.${pair.a.page + 1}` : '—'} → {pair.b ? `p.${pair.b.page + 1}` : '—'}</span>
         {pair.status && pair.status !== 'pending' && <span class={`pstate ${pair.status}`}>{STATE_TEXT[pair.status]}</span>}
         {pair.status === 'changed' && typeof pair.diff === 'number' && (
           <span class="small"> {pair.diff >= 0.999 ? 'different size or crop' : `${(100 * pair.diff).toFixed(1)}% of the ink differs`}</span>
@@ -221,11 +222,11 @@ function PairView({ pair, panels, diffs, mode, aLabel, bLabel }: { pair: Compare
         <div class="side-by-side">
           <div>
             <div class="tag old">{aLabel}</div>
-            {img.a ? <img src={img.a} alt={`${pair.label}, ${aLabel}`} /> : <div class="missing">not in {aLabel}</div>}
+            {img.a ? <img src={img.a} alt={`${pair.label}, ${aLabel}`} /> : <div class="missing">{pair.status === 'unpaired' ? 'No confirmed counterpart' : `not in ${aLabel}`}</div>}
           </div>
           <div>
             <div class="tag new">{bLabel}</div>
-            {img.b ? <img src={img.b} alt={`${pair.label}, ${bLabel}`} /> : <div class="missing">not in {bLabel}</div>}
+            {img.b ? <img src={img.b} alt={`${pair.label}, ${bLabel}`} /> : <div class="missing">{pair.status === 'unpaired' ? 'No confirmed counterpart' : `not in ${bLabel}`}</div>}
           </div>
         </div>
       )}

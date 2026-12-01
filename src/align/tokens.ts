@@ -17,7 +17,22 @@ export function tokenize(doc: DocModel): Token[] {
     if (!COMPARED.has(line.kind)) continue;
     const obj = line.object >= 0 ? doc.objects[line.object] : null;
     const captionStart = line.kind === 'caption' && obj?.kind !== 'equation' && obj?.lines[0] === line.id;
+    // A contents entry can gain or lose leader dots when its title reflows.
+    // Only skip the dot run immediately before its destination page number.
+    const pageIndex = line.words.length - 1;
+    let leaderStart = pageIndex;
+    if (line.kind === 'toc' && /^\d+$/.test(doc.words[line.words[pageIndex]]?.norm ?? '')) {
+      let dots = 0;
+      while (leaderStart > 0) {
+        const word = doc.words[line.words[leaderStart - 1]].norm;
+        if (!/^\.+$/.test(word)) break;
+        dots += word.length;
+        leaderStart--;
+      }
+      if (dots < 5) leaderStart = pageIndex;
+    }
     line.words.forEach((wid, k) => {
+      if (k >= leaderStart && k < pageIndex) return;
       const w = doc.words[wid];
       if (pending && k === 0 && /^[a-z]/.test(w.norm)) {
         pending.norm = pending.norm.slice(0, -1) + w.norm;

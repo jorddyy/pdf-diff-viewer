@@ -4,10 +4,10 @@ import * as pdfjs from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { extractDocument } from '../src/extract/document';
 import { nodeInflate } from '../scripts/node-pdf';
 import { alignDocs, type Segment } from '../src/align/align';
-import { matchObjects } from '../src/align/objects';
+import { figurePanels, matchObjects } from '../src/align/objects';
 import { buildAnnotated, textChangeSpecs } from '../src/export/annotated';
 import { buildSideBySide } from '../src/export/sideBySide';
-import { sideMarks } from '../src/ui/marks';
+import { addFigureMarks, sideMarks, type Mark } from '../src/ui/marks';
 import type { DocModel } from '../src/extract/types';
 
 // Invented prose only. Build real PDFs so these tests cover extraction as well as alignment.
@@ -108,6 +108,19 @@ describe('synthetic PDF accuracy', () => {
     expect(alignDocs(A, reflowed).changes).toEqual([]);
   });
 
+  it('ignores contents leader length while retaining title and destination edits', async () => {
+    const contents = (title: string, dots: number, page: number) =>
+      makePdf([[`Trail ${title} ${'. '.repeat(dots)}${page}`, ...garden]]);
+    const original = await extract(await contents('map', 12, 8));
+    const reflow = await extract(await contents('map', 7, 8));
+    expect(alignDocs(original, reflow).changes).toEqual([]);
+    const revised = await extract(await contents('guide', 9, 11));
+    const edits = alignDocs(original, revised).changes;
+    expect(edits.map((c) => [c.cls, changed(c.aSegs), changed(c.bSegs)])).toEqual([
+      ['toc', 'map 8', 'guide 11'],
+    ]);
+  });
+
   it('distinguishes a changed figure reference from a changed result', async () => {
     const renumbered = await extract(await makePdf([garden.map((line) => line.replace('Figure 2', 'Figure 3'))]));
     const changes = alignDocs(A, renumbered).changes;
@@ -206,7 +219,7 @@ describe('exported PDF round trips', () => {
 
 // Invented drawings embedded as form XObjects, like \includegraphics of a PDF plot.
 type Art = { shape: 'bar' | 'ring' | 'cross'; size?: number };
-async function makeFigurePdf(figures: { caption: string; art: Art }[]): Promise<ArrayBuffer> {
+async function makeFigurePdf(figures: { caption: string; art: Art | Art[] }[], onePerPage = false): Promise<ArrayBuffer> {
   const pdf = await PDFDocument.create();
   const font = await pdf.embedFont(StandardFonts.Helvetica);
   const page = pdf.addPage([595, 842]);
@@ -215,24 +228,84 @@ async function makeFigurePdf(figures: { caption: string; art: Art }[]): Promise<
     page.drawText(text, { x: 65, y: 780 - row * 30, size: 11, font });
   });
   for (const [slot, { caption, art }] of figures.entries()) {
-    const drawing = await PDFDocument.create();
-    const sheet = drawing.addPage([150, 100]);
-    const color = rgb(0.2, 0.3, 0.4);
-    if (art.shape === 'bar') sheet.drawRectangle({ x: 10, y: 10, width: art.size ?? 45, height: 70, color });
-    if (art.shape === 'ring') sheet.drawCircle({ x: 75, y: 50, size: 35, borderColor: color, borderWidth: 6 });
-    if (art.shape === 'cross') {
-      sheet.drawLine({ start: { x: 10, y: 10 }, end: { x: 140, y: 90 }, thickness: 5, color });
-      sheet.drawLine({ start: { x: 10, y: 90 }, end: { x: 140, y: 10 }, thickness: 5, color });
+    const figurePage = onePerPage && slot ? pdf.addPage([595, 842]) : page;
+    const y = onePerPage ? 490 : 490 - slot * 170;
+    const panels = Array.isArray(art) ? art : [art];
+    for (const [column, panel] of panels.entries()) {
+      const drawing = await PDFDocument.create();
+      const sheet = drawing.addPage([150, 100]);
+      const color = rgb(0.2, 0.3, 0.4);
+      if (panel.shape === 'bar') sheet.drawRectangle({ x: 10, y: 10, width: panel.size ?? 45, height: 70, color });
+      if (panel.shape === 'ring') sheet.drawCircle({ x: 75, y: 50, size: 35, borderColor: color, borderWidth: 6 });
+      if (panel.shape === 'cross') {
+        sheet.drawLine({ start: { x: 10, y: 10 }, end: { x: 140, y: 90 }, thickness: 5, color });
+        sheet.drawLine({ start: { x: 10, y: 90 }, end: { x: 140, y: 10 }, thickness: 5, color });
+      }
+      const [form] = await pdf.embedPdf(await drawing.save());
+      figurePage.drawPage(form, { x: 72 + column * 145, y, width: 135, height: 90 });
     }
-    const [form] = await pdf.embedPdf(await drawing.save());
-    const y = 490 - slot * 170;
-    page.drawPage(form, { x: 100, y, width: 200, height: 130 });
-    page.drawText(caption, { x: 65, y: y - 25, size: 9, font });
+    figurePage.drawText(caption, { x: 65, y: y - 25, size: 9, font });
   }
   return new Uint8Array(await pdf.save()).buffer;
 }
 
 describe('figures and captions', () => {
+  it('keeps continuation captions and graphics with their parent across renumbering', async () => {
+    const map = 'Woodland trails and open gates.';
+    const detail = 'Detail of the stone bridge.';
+    const old = await extract(await makeFigurePdf([
+      { caption: 'Figure 1: ' + map, art: { shape: 'bar' } },
+      { caption: 'Figure 2: ' + detail, art: { shape: 'ring' } },
+    ], true));
+    const next = await extract(await makeFigurePdf([
+      { caption: 'Figure 7: ' + map, art: { shape: 'bar' } },
+      { caption: 'Figure 7: ' + detail, art: { shape: 'ring' } },
+    ], true));
+    const al = alignDocs(old, next);
+    const matches = matchObjects(old, next, al);
+    expect(matches.map((m) => [m.a, m.b])).toEqual([[0, 0], [1, null]]);
+    expect(figurePanels(next, matches[0], 'b').map((p) => p.page)).toEqual([0, 1]);
+    expect(matches[0].parts).toContainEqual({ a: null, b: 1, sameHash: false });
+    expect(al.changes.filter((c) => c.label.includes('caption')).map((c) => c.kind).sort()).toEqual(['delete', 'insert']);
+
+    const other = await extract(await makeFigurePdf([
+      { caption: 'Figure 3: ' + map, art: { shape: 'bar' } },
+      { caption: 'Figure 3: ' + detail, art: { shape: 'ring' } },
+    ], true));
+    const paired = matchObjects(other, next, alignDocs(other, next));
+    expect(paired.map((m) => [m.a, m.b, m.status])).toEqual([[0, 0, 'identical']]);
+  });
+
+  it('tracks unchanged, edited and new panels across a different page break', async () => {
+    const caption = 'Figure 3: Shapes impressed into a clay tile.';
+    const old = await extract(await makeFigurePdf([
+      { caption, art: [{ shape: 'cross' }, { shape: 'ring' }, { shape: 'bar' }] },
+    ]));
+    const next = await extract(await makeFigurePdf([
+      { caption, art: [{ shape: 'cross' }, { shape: 'bar', size: 12 }] },
+      { caption: 'Figure 3: Further impressions.', art: [{ shape: 'ring' }, { shape: 'bar', size: 85 }] },
+    ], true));
+    const matches = matchObjects(old, next, alignDocs(old, next));
+    expect(matches).toHaveLength(1);
+    const [m] = matches;
+    expect(m.resized).toBe(false);
+    expect(m.parts).toEqual([
+      { a: 0, b: 0, sameHash: true }, { a: null, b: 1, sameHash: false },
+      { a: 1, b: 2, sameHash: true }, { a: 2, b: 3, sameHash: false },
+    ]);
+    const panels = figurePanels(next, m, 'b');
+    expect(panels.map((p) => p.page)).toEqual([0, 0, 1, 1]);
+    expect(panels.slice(2).map((p) => p.rect)).toEqual(next.objects[1].parts);
+    const marks = new Map<number, Mark[]>();
+    addFigureMarks(marks, next, matches, () => ({ status: 'changed', diffs: [0, null, 0, 1] }), 'b', 0.01);
+    expect(marks.get(0)?.map((x) => x.cls)).toEqual(['fig same', 'fig new']);
+    expect(marks.get(1)?.map((x) => [x.cls, x.box])).toEqual([
+      ['fig same', panels[2].rect], ['fig changed', panels[3].rect],
+    ]);
+    const [reverse] = matchObjects(next, old, alignDocs(next, old));
+    expect(reverse.parts.filter((p) => p.b === null)).toEqual([{ a: 1, b: null, sameHash: false }]);
+  });
+
   it('pairs renumbered figures by caption and fingerprint, and reports a new one', async () => {
     const old = await extract(await makeFigurePdf([
       { caption: 'Figure 1: An invented geometric pattern of bars.', art: { shape: 'bar' } },

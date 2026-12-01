@@ -1,5 +1,5 @@
 import type { Alignment, Change } from '../align/align';
-import type { ObjectMatch, FigureStatus } from '../align/objects';
+import { figurePanels, type ObjectMatch, type FigureStatus } from '../align/objects';
 import type { DocModel, Rect } from '../extract/types';
 import type { Token } from '../align/tokens';
 
@@ -109,7 +109,7 @@ function lineBand(doc: DocModel, lineId: number, box: Rect): Rect {
   return bottom - top < 0.3 * (box[3] - box[1]) ? box : [box[0], top, box[2], bottom];
 }
 
-export type PanelState = 'same' | 'changed' | 'new' | 'removed' | 'pending';
+export type PanelState = 'same' | 'changed' | 'new' | 'removed' | 'unpaired' | 'pending';
 
 /** State of each panel of a figure match on one side, in that side's panel order. */
 export function panelStates(m: ObjectMatch, status: FigureStatus, diffs: (number | null)[] | undefined, side: Side, nParts: number, threshold: number): PanelState[] {
@@ -119,7 +119,8 @@ export function panelStates(m: ObjectMatch, status: FigureStatus, diffs: (number
   m.parts.forEach((p, k) => {
     const idx = side === 'a' ? p.a : p.b;
     if (idx === null || idx >= nParts) return;
-    if ((side === 'a' ? p.b : p.a) === null) out[idx] = side === 'a' ? 'removed' : 'new';
+    if (p.unresolved) out[idx] = status === 'pending' ? 'pending' : 'unpaired';
+    else if ((side === 'a' ? p.b : p.a) === null) out[idx] = side === 'a' ? 'removed' : 'new';
     else if (p.sameHash) out[idx] = 'same';
     else if (status === 'pending' || !diffs) out[idx] = 'pending';
     else out[idx] = diffs[k] === null || diffs[k]! > threshold ? 'changed' : 'same';
@@ -127,12 +128,13 @@ export function panelStates(m: ObjectMatch, status: FigureStatus, diffs: (number
   return out;
 }
 
-const PANEL_LABEL: Record<PanelState, string> = { same: '', changed: 'changed', new: 'new', removed: 'removed', pending: '' };
+const PANEL_LABEL: Record<PanelState, string> = { same: '', changed: 'changed', new: 'new', removed: 'removed', unpaired: 'unpaired', pending: '' };
 const PANEL_TITLE: Record<PanelState, string> = {
   same: 'Panel unchanged',
   changed: 'Panel changed: click to compare',
   new: 'New panel',
   removed: 'Panel not in the new version',
+  unpaired: 'No confirmed counterpart',
   pending: 'Comparing…',
 };
 
@@ -150,20 +152,19 @@ export function addFigureMarks(
     if (status === 'identical') continue;
     const id = side === 'a' ? m.a : m.b;
     if (id === null) continue;
-    const o = doc.objects[id];
-    const parts = o.parts.length ? o.parts : [o.box];
+    const parts = figurePanels(doc, m, side, true);
     const states = panelStates(m, status, diffs, side, parts.length, threshold);
-    let list = byPage.get(o.page);
-    if (!list) byPage.set(o.page, (list = []));
-    const whole = status === 'added' || status === 'removed';
-    parts.forEach((box, j) => {
+    const wholeTitle = status === 'added' ? 'New figure' : status === 'removed' ? 'Removed figure' : '';
+    parts.forEach(({ page, rect: box }, j) => {
+      let list = byPage.get(page);
+      if (!list) byPage.set(page, (list = []));
       const st = states[j];
-      list!.push({
+      list.push({
         box,
         cls: `fig ${st}`,
         key: `f${m.id}`,
-        title: whole ? (status === 'added' ? 'New figure' : 'Removed figure') : PANEL_TITLE[st],
-        label: whole ? (j === 0 ? (status === 'added' ? 'new figure' : 'removed') : undefined) : parts.length > 1 || st !== 'changed' ? PANEL_LABEL[st] || undefined : undefined,
+        title: wholeTitle || PANEL_TITLE[st],
+        label: wholeTitle ? (j === 0 ? wholeTitle.toLowerCase() : undefined) : parts.length > 1 || st !== 'changed' ? PANEL_LABEL[st] || undefined : undefined,
       });
     });
   }

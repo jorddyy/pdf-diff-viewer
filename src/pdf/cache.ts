@@ -1,10 +1,11 @@
 // Local cache of analysed documents (IndexedDB, this browser only), keyed by
 // the SHA-256 of the PDF. Every operation is best-effort: private windows or
 // blocked storage simply mean no cache.
+import type { PartMatch } from '../align/objects';
 import type { DocModel } from '../extract/types';
 
 /** Bump when extraction output changes so stale entries are ignored. */
-export const EXTRACT_VERSION = 4;
+export const EXTRACT_VERSION = 5;
 const DB = 'pdf-diff-cache';
 const STORE = 'docs';
 const MAX_ENTRIES = 30;
@@ -45,6 +46,9 @@ interface Entry {
 export interface FigureResult {
   status: 'changed' | 'identical';
   diffs: (number | null)[];
+  /** Present when image evidence was needed to resolve the panel order. */
+  parts?: PartMatch[];
+  resized?: boolean;
 }
 
 interface FigureEntry {

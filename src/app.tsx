@@ -12,8 +12,8 @@ import { buildSideBySide } from './export/sideBySide';
 import { buildAnnotated, textChangeSpecs, type AnnotationSpec } from './export/annotated';
 import type { SummaryItem } from './export/types';
 import { CompareModal, type CompareRequest } from './ui/CompareModal';
-import { matchObjects, type FigureStatus, type ObjectMatch } from './align/objects';
-import { CHANGED_THRESHOLD, COMPARE_VERSION, comparePanels } from './figures/compare';
+import { figurePanels, matchObjects, resolvePanelMatches, resized, type FigureStatus, type ObjectMatch, type PartMatch } from './align/objects';
+import { CHANGED_THRESHOLD, COMPARE_VERSION, comparePanelRegions, visuallyPairPanels } from './figures/compare';
 import { addFigureMarks, panelStates, sideMarks, type PanelState, type Side } from './ui/marks';
 import { buildSyncMap, mapPos } from './ui/sync';
 import { parseComments, removeItem } from './comments/parse';
@@ -420,12 +420,24 @@ export function App() {
     () => (al && A?.doc && B?.doc ? objectsFor({ id: A.id, label: A.label, doc: A.doc }, { id: B.id, label: B.label, doc: B.doc }) : []),
     [al, pairOv],
   );
-  const figs = useMemo(() => objMatches.filter((m) => m.kind === 'figure'), [objMatches]);
-  const [figStatus, setFigStatus] = useState<Map<number, { status: FigureStatus; diffs: (number | null)[] }>>(new Map());
+  const baseFigures = useMemo(() => objMatches.filter((m) => m.kind === 'figure'), [objMatches]);
+  const [results, setResults] = useState<Map<ObjectMatch, FigureResult>>(new Map());
+  const figStatus = useMemo(() => {
+    const current = new Map<number, FigureResult>();
+    for (const m of baseFigures) {
+      const result = results.get(m);
+      if (result) current.set(m.id, result);
+    }
+    return current;
+  }, [baseFigures, results]);
+  const figs = useMemo(() => baseFigures.map(m => {
+    const r = figStatus.get(m.id);
+    return r?.parts ? { ...m, parts: r.parts, resized: r.resized } : m;
+  }), [baseFigures, figStatus]);
   const [figError, setFigError] = useState<string | null>(null);
   useEffect(() => {
     setSelected(null);
-    setFigStatus(new Map());
+    setResults(new Map());
     setFigError(null);
   }, [al, objMatches]);
 
@@ -433,7 +445,7 @@ export function App() {
   // Separate pdf.js workers keep page rendering in the panes responsive.
   useEffect(() => {
     if (!A?.doc || !B?.doc) return;
-    if (!figs.some((m) => m.status === 'pending')) return;
+    if (!baseFigures.some((m) => m.status === 'pending')) return;
     let cancelled = false;
     const [da, db] = [A.doc, B.doc];
     let pa: PDFDocumentProxy | null = null;
@@ -444,14 +456,14 @@ export function App() {
       const known = await getFigureResults(COMPARE_VERSION, ha, hb);
       if (cancelled) return;
       const queue: ObjectMatch[] = [];
-      const reused = new Map<number, FigureResult>();
-      for (const m of figs) {
+      const reused = new Map<ObjectMatch, FigureResult>();
+      for (const m of baseFigures) {
         if (m.status !== 'pending' || m.a === null || m.b === null) continue;
         const r = known[figureKey(da, db, m)];
-        if (r) reused.set(m.id, r);
+        if (r) reused.set(m, r);
         else queue.push(m);
       }
-      if (reused.size) setFigStatus((prev) => new Map([...prev, ...reused]));
+      if (reused.size) setResults((prev) => new Map([...prev, ...reused]));
       if (!queue.length) return;
       const opened = await Promise.allSettled([openForCompare(A.bytes), openForCompare(B.bytes)]);
       pa = opened[0].status === 'fulfilled' ? opened[0].value : null;
@@ -467,25 +479,40 @@ export function App() {
       try {
         for (const m of queue) {
           if (cancelled) return;
-          const oa = da.objects[m.a!];
-          const ob = db.objects[m.b!];
-          const todo = m.parts.filter((p) => !p.sameHash && p.a !== null && p.b !== null);
+          const regionsA = figurePanels(da, m, 'a');
+          const regionsB = figurePanels(db, m, 'b');
+          let parts = m.parts;
+          let sizeChanged = m.resized;
           let scores: number[] = [];
           try {
-            if (todo.length) scores = await comparePanels(pa!, oa.page, todo.map((p) => oa.parts[p.a!]), pb!, ob.page, todo.map((p) => ob.parts[p.b!]));
+            const a = parts.flatMap(p => p.unresolved && p.a !== null ? [p.a] : []);
+            const b = parts.flatMap(p => p.unresolved && p.b !== null ? [p.b] : []);
+            if (a.length && b.length) {
+              const pairs = await visuallyPairPanels(pa, a.map(i => regionsA[i]), pb, b.map(i => regionsB[i]));
+              parts = resolvePanelMatches(parts, pairs.map(([x, y]) => [a[x], b[y]]));
+              sizeChanged = resized({ parts: regionsA.map(r => r.rect) }, { parts: regionsB.map(r => r.rect) }, parts);
+            }
+            const todo = parts.filter(p => !p.sameHash && p.a !== null && p.b !== null);
+            if (todo.length) scores = await comparePanelRegions(
+              pa, todo.map(p => regionsA[p.a!]), pb, todo.map(p => regionsB[p.b!]),
+            );
           } catch {
             if (!cancelled) setFigError('Some figures could not be compared. Their status is unknown; reopen this comparison to retry.');
             continue;
           }
           if (cancelled) return;
-          const diffs = m.parts.map((p) => {
+          let index = 0;
+          const diffs = parts.map((p) => {
             if (p.sameHash) return 0;
-            const k = todo.indexOf(p);
-            return k >= 0 && scores[k] !== undefined ? scores[k] : null;
+            return p.a === null || p.b === null ? null : scores[index++];
           });
-          const changed = diffs.some((d) => d === null || d > CHANGED_THRESHOLD) || !m.parts.length || !!m.resized;
+          const changed = diffs.some((d) => d === null || d > CHANGED_THRESHOLD) || !parts.length || !!sizeChanged;
           const result: FigureResult = { status: changed ? 'changed' : 'identical', diffs };
-          setFigStatus((prev) => new Map(prev).set(m.id, result));
+          if (parts !== m.parts) {
+            result.parts = parts;
+            result.resized = sizeChanged;
+          }
+          setResults((prev) => new Map(prev).set(m, result));
           // Only successful comparisons are kept; failures are retried next time.
           known[figureKey(da, db, m)] = result;
           dirty = true;
@@ -503,7 +530,7 @@ export function App() {
     return () => {
       cancelled = true;
     };
-  }, [figs, A?.doc, B?.doc]);
+  }, [baseFigures, A?.doc, B?.doc]);
 
   const statusOf = useCallback((m: ObjectMatch): FigureStatus => figStatus.get(m.id)?.status ?? m.status, [figStatus]);
   const figInfo = useCallback((m: ObjectMatch) => ({ status: statusOf(m), diffs: figStatus.get(m.id)?.diffs }), [statusOf, figStatus]);
@@ -737,12 +764,13 @@ export function App() {
           continue;
         }
         if (!ob) continue;
-        const states = panelStates(m, st, figStatus.get(m.id)?.diffs, 'b', ob.parts.length || 1, CHANGED_THRESHOLD);
-        (ob.parts.length ? ob.parts : [ob.box]).forEach((box, j) => {
+        const panels = figurePanels(B.doc, m, 'b', true);
+        const states = panelStates(m, st, figStatus.get(m.id)?.diffs, 'b', panels.length, CHANGED_THRESHOLD);
+        panels.forEach(({ page, rect: box }, j) => {
           const s2 = states[j];
           if (s2 === 'same' || s2 === 'pending') return;
-          const panel = ob.parts.length > 1 ? ` panel (${'abcdefghijklmnopqrstuvwxyz'[j] ?? j + 1})` : '';
-          specs.push({ page: ob.page, type: 'Square', rects: [box], tone: s2 === 'new' ? 'ins' : 'fig', contents: st === 'added' ? `New ${name.toLowerCase()}.` : `${name}${panel}: ${s2 === 'new' ? 'new' : 'changed'} since ${A.label}.` });
+          const panel = panels.length > 1 ? ` panel (${'abcdefghijklmnopqrstuvwxyz'[j] ?? j + 1})` : '';
+          specs.push({ page, type: 'Square', rects: [box], tone: s2 === 'new' ? 'ins' : 'fig', contents: st === 'added' ? `New ${name.toLowerCase()}.` : `${name}${panel}: ${s2 === 'unpaired' ? 'no confirmed counterpart' : s2 === 'new' ? 'new' : 'changed'} since ${A.label}.` });
         });
       }
       bytes = await buildAnnotated(B.bytes, B.doc, specs, `Changes since ${A.label} (${A.name}), made with the PDF diff viewer`);
@@ -779,25 +807,26 @@ export function App() {
       const oa = m.a !== null ? A.doc.objects[m.a] : null;
       const ob = m.b !== null ? B.doc.objects[m.b] : null;
       const letters = 'abcdefghijklmnopqrstuvwxyz';
-      // A figure in one version only has no panel pairs: show all its panels.
-      const one = oa ?? ob;
-      const parts = m.parts.length
+      const panelsA = figurePanels(A.doc, m, 'a', true);
+      const panelsB = figurePanels(B.doc, m, 'b', true);
+      // Caption-only figures can still open the page region in the dialog.
+      const parts: PartMatch[] = m.parts.length
         ? m.parts
-        : Array.from({ length: Math.max(1, one?.parts.length ?? 0) }, (_, i) => ({ a: oa ? i : null, b: ob ? i : null, sameHash: false }));
+        : Array.from({ length: Math.max(panelsA.length, panelsB.length) }, (_, i) => ({ a: i < panelsA.length ? i : null, b: i < panelsB.length ? i : null, sameHash: false }));
       setCompare({
         title: (oa && ob && oa.number !== ob.number ? `Figure ${oa.number} → ${ob.number}` : `Figure ${(ob ?? oa)?.number ?? ''}`).trim(),
         aLabel: A.label,
         bLabel: B.label,
         pairs: parts.map((p, i) => {
           const d = figStatus.get(m.id)?.diffs?.[i];
-          const status: PanelState = p.a === null ? 'new' : p.b === null ? 'removed' : p.sameHash ? 'same' : d === undefined ? 'pending' : d === null || d > CHANGED_THRESHOLD ? 'changed' : 'same';
+          const status: PanelState = p.unresolved ? 'unpaired' : p.a === null ? 'new' : p.b === null ? 'removed' : p.sameHash ? 'same' : d === undefined ? 'pending' : d === null || d > CHANGED_THRESHOLD ? 'changed' : 'same';
           const letter = letters[(p.b ?? p.a) ?? i] ?? String(i + 1);
           return {
             label: parts.length > 1 ? `Panel (${letter})` : 'Figure',
             status,
             diff: d ?? (p.sameHash ? 0 : null),
-            a: oa && p.a !== null ? { pdf: A.pdf!, page: oa.page, rect: oa.parts[p.a] ?? oa.box } : null,
-            b: ob && p.b !== null ? { pdf: B.pdf!, page: ob.page, rect: ob.parts[p.b] ?? ob.box } : null,
+            a: p.a !== null && panelsA[p.a] ? { pdf: A.pdf!, page: panelsA[p.a].page, rect: panelsA[p.a].rect } : null,
+            b: p.b !== null && panelsB[p.b] ? { pdf: B.pdf!, page: panelsB[p.b].page, rect: panelsB[p.b].rect } : null,
           };
         }),
       });
@@ -814,7 +843,11 @@ export function App() {
     const ob = m.b !== null ? B.doc.objects[m.b] : null;
     const fixed = side === 'a' ? oa! : ob!;
     if (!fixed.number) return null;
-    const pool = (side === 'a' ? B.doc : A.doc).objects.filter((o) => o.kind === m.kind);
+    const target = side === 'a' ? B.doc : A.doc;
+    const pool = objMatches.flatMap((candidate) => {
+      const id = side === 'a' ? candidate.b : candidate.a;
+      return candidate.kind === m.kind && id !== null ? [target.objects[id]] : [];
+    });
     return { kind: m.kind, fixed, side, current: side === 'a' ? ob : oa, pool, aLabel: A.label, bLabel: B.label };
   }, [repairId, objMatches, A, B]);
   const applyPairing = (o: PairOverride) => {
@@ -1412,6 +1445,8 @@ function panelSummary(m: ObjectMatch, diffs: (number | null)[] | undefined): str
     [list(sb, 'changed'), 'changed'],
     [list(sb, 'new'), 'new'],
     [list(sa, 'removed'), `removed (old numbering)`],
+    [list(sb, 'unpaired'), 'unpaired'],
+    [list(sa, 'unpaired'), 'unpaired (old numbering)'],
   ]
     .filter(([l]) => l)
     .map(([l, w]) => `${l} ${w}`);
@@ -1423,7 +1458,5 @@ function panelSummary(m: ObjectMatch, diffs: (number | null)[] | undefined): str
  * are byte-identical. A different pairing or panel split gives a different key.
  */
 function figureKey(da: DocModel, db: DocModel, m: ObjectMatch): string {
-  const oa = da.objects[m.a!];
-  const ob = db.objects[m.b!];
-  return JSON.stringify([oa.page, ob.page, m.parts.map((p) => [p.a !== null ? oa.parts[p.a] : null, p.b !== null ? ob.parts[p.b] : null, p.sameHash])]);
+  return JSON.stringify([m.a, m.b, figurePanels(da, m, 'a'), figurePanels(db, m, 'b'), m.parts]);
 }

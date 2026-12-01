@@ -1,4 +1,5 @@
-import type { DocModel, DocObject, ObjectKind } from '../extract/types';
+import type { DocModel, DocObject, ObjectKind, Rect } from '../extract/types';
+import { continuedFigures, figureRoots } from './continuedFigures';
 import { TokState, type Alignment } from './align';
 
 export type FigureStatus = 'identical' | 'changed' | 'pending' | 'added' | 'removed';
@@ -10,6 +11,8 @@ export interface PartMatch {
   sameHash: boolean;
   /** Fraction of ink that differs, once compared visually. */
   diff?: number;
+  /** A one-sided candidate with potential counterparts but insufficient pairing evidence. */
+  unresolved?: boolean;
 }
 
 export interface ObjectMatch {
@@ -25,6 +28,8 @@ export interface ObjectMatch {
   parts: PartMatch[];
   /** Figures only: some panel is placed at another size (a 2 × 2 grid made one column). */
   resized?: boolean;
+  /** Additional page-local objects belonging to this logical figure, in reading order. */
+  continuations?: { a: number[]; b: number[] };
 }
 
 /**
@@ -50,24 +55,36 @@ export interface SectionMatch {
  * was rewritten; the number is the last resort.
  */
 export function matchObjects(A: DocModel, B: DocModel, al: Alignment, overrides: PairOverride[] = []): ObjectMatch[] {
+  const nextA = continuedFigures(A);
+  const nextB = continuedFigures(B);
+  const rootsA = figureRoots(nextA);
+  const rootsB = figureRoots(nextB);
+  const parentA = (id: number) => rootsA.get(id) ?? id;
+  const parentB = (id: number) => rootsB.get(id) ?? id;
   const votes = new Map<number, Map<number, number>>();
   const sizeA = new Map<number, number>();
   const sizeB = new Map<number, number>();
   al.tokensA.forEach((t, i) => {
-    const oa = A.lines[t.line].object;
-    if (oa < 0) return;
+    const localA = A.lines[t.line].object;
+    if (localA < 0) return;
+    const oa = parentA(localA);
     sizeA.set(oa, (sizeA.get(oa) ?? 0) + 1);
     const j = al.aToB[i];
     if (j < 0) return;
-    const ob = B.lines[al.tokensB[j].line].object;
-    if (ob < 0 || A.objects[oa].kind !== B.objects[ob].kind) return;
+    const localB = B.lines[al.tokensB[j].line].object;
+    if (localB < 0) return;
+    const ob = parentB(localB);
+    if (A.objects[oa].kind !== B.objects[ob].kind) return;
     let m = votes.get(oa);
     if (!m) votes.set(oa, (m = new Map()));
     m.set(ob, (m.get(ob) ?? 0) + 1);
   });
   al.tokensB.forEach((t) => {
-    const ob = B.lines[t.line].object;
-    if (ob >= 0) sizeB.set(ob, (sizeB.get(ob) ?? 0) + 1);
+    const localB = B.lines[t.line].object;
+    if (localB >= 0) {
+      const ob = parentB(localB);
+      sizeB.set(ob, (sizeB.get(ob) ?? 0) + 1);
+    }
   });
 
   const cands: { a: number; b: number; score: number }[] = [];
@@ -82,16 +99,38 @@ export function matchObjects(A: DocModel, B: DocModel, al: Alignment, overrides:
     }
   }
   // Byte-identical figure graphics.
-  const byHash = new Map<string, number[]>();
-  for (const o of B.objects) if (o.kind === 'figure') for (const h of o.hashes) if (h) byHash.set(h, [...(byHash.get(h) ?? []), o.id]);
-  for (const o of A.objects) {
-    if (o.kind !== 'figure') continue;
-    for (const h of o.hashes) for (const b of byHash.get(h) ?? []) cands.push({ a: o.id, b, score: 0.6 });
+  const hashes = (doc: DocModel, parent: (id: number) => number) => {
+    const owners = new Map<string, Set<number>>();
+    for (const o of doc.objects) if (o.kind === 'figure') for (const h of o.hashes) {
+      if (!h) continue;
+      let ids = owners.get(h);
+      if (!ids) owners.set(h, (ids = new Set()));
+      ids.add(parent(o.id));
+    }
+    return owners;
+  };
+  const hashA = hashes(A, parentA);
+  const hashB = hashes(B, parentB);
+  const hashPairs = new Set<string>();
+  for (const [h, aa] of hashA) {
+    const bb = hashB.get(h);
+    // A repeated background or logo is too weak to identify a figure.
+    if (!bb || aa.size !== 1 || bb.size !== 1) continue;
+    const a = aa.values().next().value!;
+    const b = bb.values().next().value!;
+    const key = `${a}:${b}`;
+    if (!hashPairs.has(key)) {
+      cands.push({ a, b, score: 0.6 });
+      hashPairs.add(key);
+    }
   }
+  for (const [a, b] of al.contextualFigures ?? []) cands.push({ a, b, score: 1 });
   cands.sort((x, y) => y.score - x.score);
 
-  const usedA = new Set<number>();
-  const usedB = new Set<number>();
+  const tailsA = new Set(nextA.values());
+  const tailsB = new Set(nextB.values());
+  const usedA = new Set(tailsA);
+  const usedB = new Set(tailsB);
   const pairs: [number, number, number][] = [];
   // The user's choices come first and keep their objects out of the automatic matching.
   const find = (doc: DocModel, kind: ObjectKind, number: string) => doc.objects.find((o) => o.kind === kind && o.number === number);
@@ -173,18 +212,24 @@ export function matchObjects(A: DocModel, B: DocModel, al: Alignment, overrides:
       renumbered: oa.number !== ob.number,
       captionChanged: changedA(a) || changedB(b),
       status: oa.kind === 'figure' ? 'pending' : 'identical',
-      parts: oa.kind === 'figure' ? matchParts(A, B, a, b) : [],
+      parts: [],
     });
   }
   const pairedA = new Set(pairs.map((p) => p[0]));
   const pairedB = new Set(pairs.map((p) => p[1]));
-  for (const o of A.objects) if (!pairedA.has(o.id)) out.push(single(o.kind, o.id, null));
-  for (const o of B.objects) if (!pairedB.has(o.id)) out.push(single(o.kind, null, o.id));
+  for (const o of A.objects) if (!pairedA.has(o.id) && !tailsA.has(o.id)) out.push(single(o.kind, o.id, null));
+  for (const o of B.objects) if (!pairedB.has(o.id) && !tailsB.has(o.id)) out.push(single(o.kind, null, o.id));
   for (const m of out) {
-    if (m.kind !== 'figure' || m.status !== 'pending') continue;
-    // Panels are compared at a fixed width, so a new size or arrangement (a
-    // 2 × 2 grid made one column, as reviewers often ask) is checked apart.
-    m.resized = resized(A.objects[m.a!], B.objects[m.b!], m.parts);
+    if (m.kind !== 'figure') continue;
+    const a = continuationIds(nextA, m.a);
+    const b = continuationIds(nextB, m.b);
+    if (a.length || b.length) m.continuations = { a, b };
+    const panelsA = figurePanels(A, m, 'a');
+    const panelsB = figurePanels(B, m, 'b');
+    m.parts = matchParts(panelsA, panelsB);
+    if (m.status !== 'pending') continue;
+    m.captionChanged ||= a.some(changedA) || b.some(changedB);
+    m.resized = resized({ parts: panelsA.map((p) => p.rect) }, { parts: panelsB.map((p) => p.rect) }, m.parts);
     if (m.parts.length && m.parts.every((p) => p.sameHash)) m.status = m.resized ? 'changed' : 'identical';
   }
   // Order by position in the new version (removed objects by their old position).
@@ -194,8 +239,36 @@ export function matchObjects(A: DocModel, B: DocModel, al: Alignment, overrides:
   return out;
 }
 
+function continuationIds(next: Map<number, number>, root: number | null): number[] {
+  const ids: number[] = [];
+  for (let id = root === null ? undefined : next.get(root); id !== undefined; id = next.get(id)) ids.push(id);
+  return ids;
+}
+
+export interface FigurePanel {
+  page: number;
+  rect: Rect;
+  hash: string;
+}
+
+/** PartMatch indices address this whole-figure list. Each crop belongs to its own PDF page. */
+export function figurePanels(doc: DocModel, match: ObjectMatch, side: 'a' | 'b', fallbackToBox = false): FigurePanel[] {
+  const root = match[side];
+  if (root === null) return [];
+  const ids = [root, ...(match.continuations?.[side] ?? [])];
+  const panels = ids.flatMap((id) => {
+    const o = doc.objects[id];
+    return o.parts.map((rect, i) => ({ page: o.page, rect, hash: o.hashes[i] ?? '' }));
+  });
+  if (fallbackToBox && !panels.length) {
+    const o = doc.objects[root];
+    return [{ page: o.page, rect: o.box, hash: '' }];
+  }
+  return panels;
+}
+
 /** Some panel's width or height differs by more than 10% between the versions. */
-export function resized(oa: DocObject, ob: DocObject, parts: PartMatch[]): boolean {
+export function resized(oa: Pick<DocObject, 'parts'>, ob: Pick<DocObject, 'parts'>, parts: PartMatch[]): boolean {
   const off = (x: number, y: number) => Math.abs(x - y) > 0.1 * Math.max(x, y);
   return parts.some((p) => {
     if (p.a === null || p.b === null) return false;
@@ -275,27 +348,72 @@ function changedLines(al: Alignment, side: 'a' | 'b'): Set<number> {
 }
 
 /** Pair sub-figures: equal fingerprints first, then reading order. */
-function matchParts(A: DocModel, B: DocModel, a: number, b: number): PartMatch[] {
-  const pa = A.objects[a];
-  const pb = B.objects[b];
+function matchParts(pa: FigurePanel[], pb: FigurePanel[]): PartMatch[] {
   const out: PartMatch[] = [];
   const usedB = new Set<number>();
   const matchedA = new Set<number>();
-  pa.hashes.forEach((h, i) => {
+  pa.forEach(({ hash: h }, i) => {
     if (!h) return;
-    const j = pb.hashes.findIndex((x, k) => x === h && !usedB.has(k));
+    const j = pb.findIndex((p, k) => p.hash === h && !usedB.has(k));
     if (j < 0) return;
     usedB.add(j);
     matchedA.add(i);
     out.push({ a: i, b: j, sameHash: true });
   });
-  const restA = pa.parts.map((_, i) => i).filter((i) => !matchedA.has(i));
-  const restB = pb.parts.map((_, j) => j).filter((j) => !usedB.has(j));
-  const n = Math.min(restA.length, restB.length);
-  for (let k = 0; k < n; k++) out.push({ a: restA[k], b: restB[k], sameHash: false });
-  for (const i of restA.slice(n)) out.push({ a: i, b: null, sameHash: false });
-  for (const j of restB.slice(n)) out.push({ a: null, b: j, sameHash: false });
-  return out.sort((x, y) => (x.b ?? 99) - (y.b ?? 99) || (x.a ?? 99) - (y.a ?? 99));
+  // Extra copies of a shared fingerprint have already been accounted for.
+  // They cannot be the edited version of a different graphic.
+  const shared = new Set(out.map(p => pa[p.a!].hash));
+  const eligible = (panels: FigurePanel[], start: number, end: number) => {
+    const ids: number[] = [];
+    for (let i = start; i < end; i++) if (!shared.has(panels[i].hash)) ids.push(i);
+    return ids;
+  };
+  if (out.every((p, i) => !i || p.b! > out[i - 1].b!)) {
+    let a = 0, b = 0;
+    for (const end of [...out, { a: pa.length, b: pb.length }]) {
+      const x = eligible(pa, a, end.a!);
+      const y = eligible(pb, b, end.b!);
+      if (x.length === y.length) {
+        x.forEach((id, k) => {
+          matchedA.add(id);
+          usedB.add(y[k]);
+          out.push({ a: id, b: y[k], sameHash: false });
+        });
+      }
+      a = end.a! + 1;
+      b = end.b! + 1;
+    }
+  }
+  const restA = pa.map((_, i) => i).filter(i => !matchedA.has(i));
+  const restB = pb.map((_, i) => i).filter(i => !usedB.has(i));
+  const ambiguous = restA.some(i => !shared.has(pa[i].hash)) && restB.some(i => !shared.has(pb[i].hash));
+  for (const i of restA) {
+    const part: PartMatch = { a: i, b: null, sameHash: false };
+    if (ambiguous && !shared.has(pa[i].hash)) part.unresolved = true;
+    out.push(part);
+  }
+  for (const i of restB) {
+    const part: PartMatch = { a: null, b: i, sameHash: false };
+    if (ambiguous && !shared.has(pb[i].hash)) part.unresolved = true;
+    out.push(part);
+  }
+  return out.sort(panelOrder);
+}
+
+function panelOrder(x: PartMatch, y: PartMatch): number {
+  return (x.b ?? Infinity) - (y.b ?? Infinity) || (x.a ?? Infinity) - (y.a ?? Infinity);
+}
+
+/** Combine image-backed pairs with structural matches, retaining ambiguity when both sides have leftovers. */
+export function resolvePanelMatches(parts: PartMatch[], confirmed: [number, number][]): PartMatch[] {
+  const takenA = new Set(confirmed.map(([a]) => a));
+  const takenB = new Set(confirmed.map(([, b]) => b));
+  const remaining = parts.filter(p => !p.unresolved ||
+    !(p.a !== null && takenA.has(p.a) || p.b !== null && takenB.has(p.b)));
+  const ambiguous = remaining.some(p => p.unresolved && p.a !== null) && remaining.some(p => p.unresolved && p.b !== null);
+  const out = remaining.map(p => !ambiguous && p.unresolved ? { a: p.a, b: p.b, sameHash: false } : p);
+  for (const [a, b] of confirmed) out.push({ a, b, sameHash: false });
+  return out.sort(panelOrder);
 }
 
 /** Pair section headings through the alignment of their text. */

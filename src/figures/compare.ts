@@ -320,7 +320,7 @@ export function panelDiff(a: Raster, b: Raster): { diff: number; differs: boolea
 const SCALED_NOISE = 0.02;
 
 /** Bump when rendering, registration or the ink comparison changes, so cached figure results are ignored. */
-export const COMPARE_VERSION = 3;
+export const COMPARE_VERSION = 4;
 
 /** Threshold above which a figure panel is reported as changed. */
 export const CHANGED_THRESHOLD = 0.01;
@@ -343,12 +343,96 @@ const FINE_THRESHOLD = 0.002;
  */
 export async function comparePanels(pa: PDFDocumentProxy, pageA: number, ra: Rect[], pb: PDFDocumentProxy, pageB: number, rb: Rect[]): Promise<number[]> {
   const [xa, xb] = await Promise.all([renderRegions(pa, pageA, ra, WIDTH), renderRegions(pb, pageB, rb, WIDTH)]);
+  return scorePanels(xa, xb, (close) => Promise.all([
+    renderRegions(pa, pageA, close.map((k) => ra[k]), FINE_WIDTH),
+    renderRegions(pb, pageB, close.map((k) => rb[k]), FINE_WIDTH),
+  ]));
+}
+
+export interface PageRegion { page: number; rect: Rect }
+
+/**
+ * Visual evidence for unpaired panels. Keep this separate from the changed
+ * verdict: an edited plot can still be the best match for its old version.
+ * Ambiguous and unrelated panels are left for the caller to handle.
+ */
+export function pairPanelRasters(a: Raster[], b: Raster[]): Array<[number, number]> {
+  if (!a.length || !b.length || a.length * b.length > 64) return [];
+  const ink = (r: Raster) => {
+    let n = 0;
+    for (let p = 0; p < r.data.length; p += 4)
+      if (r.data[p + 3] > 127 && Math.min(r.data[p], r.data[p + 1], r.data[p + 2]) < 220) n++;
+    return n / (r.width * r.height);
+  };
+  const densityA = a.map(ink);
+  const densityB = b.map(ink);
+  const costs = a.map((ra, i) => b.map((rb, j) => {
+    if (Math.min(densityA[i], densityB[j]) < 0.012) return 1;
+    if (Math.abs(ra.height / ra.width - rb.height / rb.width) > 0.08) return 1;
+    // Registration and its edge tolerance are direction dependent. Require
+    // agreement in both directions before treating a drawing as evidence.
+    return (panelDiff(ra, rb).diff + panelDiff(rb, ra).diff) / 2;
+  }));
+  const winner = (scores: number[]): number => {
+    let best = -1;
+    let first = Infinity;
+    let second = Infinity;
+    scores.forEach((cost, i) => {
+      if (cost < first) { second = first; first = cost; best = i; }
+      else if (cost < second) second = cost;
+    });
+    // A generic frame or axis may be shared by many plots. Require both
+    // absolute resemblance and a substantial lead over alternatives.
+    return first <= 0.32 && (second === Infinity || second - first >= Math.max(0.06, first * 0.25)) ? best : -1;
+  };
+  const fromA = costs.map(winner);
+  const fromB = b.map((_, j) => winner(costs.map((row) => row[j])));
+  return fromA.flatMap((j, i): Array<[number, number]> => j >= 0 && fromB[j] === i ? [[i, j]] : []);
+}
+
+/** Pair only clear visual correspondences, with one grouped render per page. */
+export async function visuallyPairPanels(pa: PDFDocumentProxy, ra: PageRegion[], pb: PDFDocumentProxy, rb: PageRegion[]): Promise<Array<[number, number]>> {
+  if (!ra.length || !rb.length || ra.length * rb.length > 64) return [];
+  const [a, b] = await Promise.all([renderPageRegions(pa, ra, 96), renderPageRegions(pb, rb, 96)]);
+  return pairPanelRasters(a, b);
+}
+
+/** Render each distinct page once per pass, returning panels in their input order. */
+async function renderPageRegions(pdf: PDFDocumentProxy, regions: PageRegion[], width: number): Promise<Raster[]> {
+  const byPage = new Map<number, { indices: number[]; rects: Rect[] }>();
+  regions.forEach(({ page, rect }, i) => {
+    let group = byPage.get(page);
+    if (!group) byPage.set(page, (group = { indices: [], rects: [] }));
+    group.indices.push(i);
+    group.rects.push(rect);
+  });
+  const out: Raster[] = Array(regions.length);
+  for (const [page, group] of byPage) {
+    const rasters = await renderRegions(pdf, page, group.rects, width);
+    group.indices.forEach((index, i) => { out[index] = rasters[i]; });
+  }
+  return out;
+}
+
+/** Scores for corresponding panels, including panels on continuation pages. */
+export async function comparePanelRegions(pa: PDFDocumentProxy, ra: PageRegion[], pb: PDFDocumentProxy, rb: PageRegion[]): Promise<number[]> {
+  if (ra.length !== rb.length) throw new Error('Mismatched panel count');
+  if (!ra.length) return [];
+  if (ra.every((r) => r.page === ra[0].page) && rb.every((r) => r.page === rb[0].page))
+    return comparePanels(pa, ra[0].page, ra.map((r) => r.rect), pb, rb[0].page, rb.map((r) => r.rect));
+  const [xa, xb] = await Promise.all([renderPageRegions(pa, ra, WIDTH), renderPageRegions(pb, rb, WIDTH)]);
+  return scorePanels(xa, xb, (close) => Promise.all([
+    renderPageRegions(pa, close.map((k) => ra[k]), FINE_WIDTH),
+    renderPageRegions(pb, close.map((k) => rb[k]), FINE_WIDTH),
+  ]));
+}
+
+async function scorePanels(xa: Raster[], xb: Raster[], fine: (close: number[]) => Promise<[Raster[], Raster[]]>): Promise<number[]> {
   const first = xa.map((x, k) => panelDiff(x, xb[k]));
   const close = first.flatMap((d, k) => (d.differs && d.diff <= CHANGED_THRESHOLD ? [k] : []));
   const scores = first.map((d) => d.diff);
   if (close.length) {
-    const fa = await renderRegions(pa, pageA, close.map((k) => ra[k]), FINE_WIDTH);
-    const fb = await renderRegions(pb, pageB, close.map((k) => rb[k]), FINE_WIDTH);
+    const [fa, fb] = await fine(close);
     close.forEach((k, i) => (scores[k] = (panelDiff(fa[i], fb[i]).diff * CHANGED_THRESHOLD) / FINE_THRESHOLD));
   }
   return scores;

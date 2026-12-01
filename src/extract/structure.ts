@@ -62,13 +62,32 @@ export function markFootnotes(doc: DocModel): void {
 /** Table of contents: dot leaders, plus the page-number lines around them. */
 export function markToc(doc: DocModel): void {
   const leader = /(\.\s?){5,}/;
+  const sectionStart = /^([A-Z]|\d+)(?:\.\d+)*\.?\s/;
+  const pageNumber = /\s\d+$/;
   const byPage = groupByPage(doc);
   for (const lines of byPage) {
-    const leaders = lines.filter((l) => leader.test(l.text)).length;
+    const dotted = lines.filter((l) => l.kind === 'body' && leader.test(l.text));
+    for (const l of dotted) l.kind = 'toc';
+    if (dotted.length < 5) continue;
+    const edges = dotted.filter((l) => pageNumber.test(l.text)).map((l) => l.box[2]).sort((a, b) => a - b);
+    const rightEdge = edges[Math.floor(edges.length / 2)];
+
     for (const l of lines) {
-      if (l.kind !== 'body') continue;
-      if (leader.test(l.text)) l.kind = 'toc';
-      else if (leaders >= 5 && l.num === null && /\s\d+$/.test(l.text) && /^([A-Z]|\d+)(\.\d+)*\s/.test(l.text)) l.kind = 'toc';
+      if (l.kind !== 'body' || l.num !== null || !pageNumber.test(l.text)) continue;
+      const last = l.words.length - 1;
+      const separated = last > 0 && doc.words[l.words[last]].box[0] - doc.words[l.words[last - 1]].box[2] > l.size;
+      if (sectionStart.test(l.text) || (separated && Math.abs(l.box[2] - rightEdge) <= 3)) l.kind = 'toc';
+    }
+
+    // A wrapped title begins at the section margin and ends on the next,
+    // indented row in the same column of destination page numbers.
+    for (let i = 1; i < lines.length; i++) {
+      const first = lines[i - 1];
+      const next = lines[i];
+      if (first.kind !== 'body' || first.num !== null || next.kind !== 'toc' || next.num !== null) continue;
+      if (!sectionStart.test(first.text) || pageNumber.test(first.text) || !pageNumber.test(next.text)) continue;
+      const step = next.base - first.base;
+      if (next.box[0] > first.box[0] + first.size / 2 && step > 0 && step <= 1.6 * Math.max(first.size, next.size)) first.kind = 'toc';
     }
   }
 }

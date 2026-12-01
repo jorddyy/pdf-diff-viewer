@@ -13,8 +13,15 @@ notes:
   fingerprinted; unchanged figures are recognised instantly, the others are
   rendered and compared visually (side by side, blink, difference, swipe);
   panels that were only rearranged or resized count as changed too.
-  Renumbered figures are matched through their captions; if a pairing is wrong,
-  "Wrong pair?" on the entry lets you choose the right one.
+  Renumbered figures are matched through their captions. When several multipart
+  figures repeat a caption, corresponding passages nearby can distinguish the
+  series even after sections move. If a pairing is wrong,
+  "Wrong pair?" on the entry lets you choose the right one. A figure that
+  repeats its number on consecutive pages is paired from its first page.
+  The viewer compares all its panels together, even when the page break
+  moves. The Compare dialog shows each panel’s original page in both versions.
+  If an insertion or deletion leaves several possible counterparts, the viewer
+  compares the drawings. Panels without a clear match are shown separately.
 - **Review comments cite old line numbers.** Paste your Markdown review and
   every `L123`, `L8-9`, `Figure 4`, `Table 9 and 10`, `Eq. 12`, `Sec. 4.1` or
   `Ref. 29` is followed into the new version, with a status (unchanged,
@@ -50,7 +57,9 @@ Open the page, drop two or more PDFs on it.
 - The change list (left) groups changes by section. Filters: text, numbers
   (only numbers changed, e.g. results), moved text, figures, renumbering
   (figure, table, equation, section and citation numbers; hidden by default)
-  and the table of contents (hidden by default). Its snippets use the page's
+  and the table of contents (hidden by default). Contents entries can wrap
+  across lines. Decorative dot leaders are skipped when comparing titles and
+  destination page numbers. The snippets use the page's
   colours: light tints, the selected entry in full colour.
 - Click a change in the list to jump to it in both versions, or click a
   highlight on a page to find its entry in the list. The selected change is

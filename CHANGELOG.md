@@ -8,6 +8,16 @@ The running version is shown next to the title in the app (hover for the commit)
 ## [Unreleased]
 
 ### Fixed
+- Multipart figures with repeated captions can now follow the surrounding prose
+  when sections move or figures are renumbered.
+- Panels of a numbered figure are paired across continuation pages. Moving a
+  page break keeps corresponding panels together in Compare, page highlights
+  and PDF exports. The dialog shows the source page on each side.
+- Continuation panels can identify a renumbered figure. Insertions and extra
+  copies of a panel no longer shift edited panels onto unrelated counterparts.
+  Ambiguous panels can be paired by visual similarity or shown separately.
+- Wrapped and unnumbered contents entries are recognised by their layout.
+  Changes in the length of dot leaders no longer highlight the dots.
 - Version labels with a release number (`v4r1`, `v4r2`, LHCb style) are read
   in full from file names and title pages; they showed as `v4 → v4`.
 - Scrolling to a page with many plots no longer stutters in Firefox. Each
