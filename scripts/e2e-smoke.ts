@@ -265,6 +265,7 @@ try {
     (el as HTMLTextAreaElement).value = text;
     el.dispatchEvent(new Event('input', { bubbles: true }));
   }, review);
+  await page.waitForSelector('.comments .btn.primary:not(:disabled)');
   await clickText('.comments .btn.primary', 'Use these comments');
   await page.waitForFunction(() => document.querySelectorAll('.chg.cmt').length === 2);
   await page.click('.chg.cmt .done-box');

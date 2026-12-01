@@ -7,6 +7,8 @@ The running version is shown next to the title in the app (hover for the commit)
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-01
+
 ### Fixed
 - Multipart figures with repeated captions can now follow the surrounding prose
   when sections move or figures are renumbered.
@@ -27,6 +29,8 @@ The running version is shown next to the title in the app (hover for the commit)
   are computed in the background only when Difference is chosen.
 
 ### Changed
+- GitHub publishes a release for each commit added directly to the history of
+  `main` after the push passes CI.
 - Visible pages in both panes take priority during scrolling and paint
   progressively on first visit. Recent pages can reuse a cached preview or
   the full bitmap of a slow page.

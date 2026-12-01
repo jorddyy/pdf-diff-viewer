@@ -161,3 +161,6 @@ OCR step.
 
 The version is shown next to the title; release notes are in [CHANGELOG.md](CHANGELOG.md).
 The page offers a reload when a newer build has been deployed.
+
+[GitHub Releases](https://github.com/jorddyy/pdf-diff-viewer/releases) lists each
+commit added to the first-parent history of `main` once its push passes CI.

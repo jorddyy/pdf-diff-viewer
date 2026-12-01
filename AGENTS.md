@@ -254,11 +254,12 @@ Key decisions (and why):
   and writes `dist/version.json`; the running app compares itself with it and
   offers a reload.
 - User-visible changes go into `CHANGELOG.md` under "Unreleased" as you work (the 0.2.0 section was written at its first release).
-  To release: bump the version (`npm version minor --no-git-tag-version`),
-  rename "Unreleased" to the version and date, commit, then `git tag vX.Y.Z`
-  and push the tag. Only do this when asked. Pushing a `v*` tag runs
-  `.github/workflows/release.yml`, which checks the tag against `package.json`
-  and `CHANGELOG.md` and creates the GitHub release from that changelog section.
+  CI publishes one release for each first-parent commit added by a successful
+  push to `main`. A package version bump uses `vX.Y.Z` and takes its notes
+  from the matching changelog section. Other commits use `main-<full SHA>`
+  and take their notes from the commit message. To publish a new numbered
+  version, bump the package version and move the Unreleased entries into the
+  corresponding changelog section in the same commit.
 
 ## Conventions
 
