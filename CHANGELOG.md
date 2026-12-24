@@ -7,6 +7,27 @@ The running version is shown next to the title in the app (hover for the commit)
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-24
+
+### Added
+- A welcome page that explains what the viewer does, how to use it, what
+  happens to your PDFs and what to watch out for. The same text is behind the
+  new Help button while comparing.
+- "Try an example" opens two versions of an invented note with a few review
+  comments, so you can look around without PDFs of your own.
+
+### Changed
+- The caption of an added or removed figure is part of the figure's entry
+  instead of a second entry.
+- Long file names no longer push the header onto a second row. Files without a
+  version number are shown by the part of the name that differs.
+
+### Fixed
+- `g` (go to page) also works when the change list is empty or still loading.
+- If a plot or its difference cannot be drawn, the Compare window says so and
+  offers to try again. It used to keep waiting.
+- `j` and `k` no longer change the selection behind an open window.
+
 ## [0.7.0] - 2026-12-24
 
 ### Added

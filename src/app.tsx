@@ -7,6 +7,8 @@ import type { DocModel, DocObject } from './extract/types';
 import { sameVersion, versionInName, versionKey } from './extract/versionLabel';
 import { PANE_PAD, PageBox, PaneControl, PdfPane, type InputKind } from './ui/PdfPane';
 import { ChangeList, DEFAULT_FILTERS, FIG_BADGE, badge, changeVisible, entryCategory, type Entry, type Filters, type Follower } from './ui/ChangeList';
+import { Guide, HelpDialog } from './ui/Guide';
+import { makeExample } from './example';
 import { ExportDialog, type ExportOptions } from './ui/ExportDialog';
 import { buildSideBySide } from './export/sideBySide';
 import { buildAnnotated, textChangeSpecs, type AnnotationSpec } from './export/annotated';
@@ -26,6 +28,8 @@ import { BUILD, CHANGELOG_URL, newerBuild, type BuildInfo } from './version';
 import { ContentsPanel } from './ui/ContentsPanel';
 import { CommentsPanel, type History } from './ui/CommentsPanel';
 import type { Mark } from './ui/marks';
+import { captionsOfNewFigures } from './align/captions';
+import { differingParts } from './ui/shortNames';
 import { clearWorkspaces, deleteWorkspace, getFile, listWorkspaces, putFile, saveWorkspace, workspaceTitle, type Workspace } from './pdf/workspaces';
 
 export interface Version {
@@ -55,6 +59,11 @@ function resolveLabel(name: string, docLabel: string): { label: string; titleLab
   const fromName = versionInName(name);
   if (!fromName) return { label: docLabel, titleLabel: null };
   return { label: fromName, titleLabel: /^v\d/.test(docLabel) && !sameVersion(docLabel, fromName) ? docLabel : null };
+}
+
+/** A figure's caption without its number. */
+function captionText(o: DocObject): string | undefined {
+  return o.caption.replace(/^\s*(Figure|Fig\.)\s*\S+\s*/i, '').replace(/\s+/g, ' ').trim() || undefined;
 }
 
 function sortVersions(vs: Version[]): Version[] {
@@ -236,6 +245,9 @@ export function App() {
     }
   }, [versions, left, right, pairChosen]);
 
+  const shortLabels = useMemo(() => differingParts(versions.map((v) => v.label)), [versions]);
+  const shortLabel = (v: Version) => shortLabels[versions.indexOf(v)] ?? v.label;
+
   const A = versions.find((v) => v.id === left) ?? null;
   const B = versions.find((v) => v.id === right) ?? null;
 
@@ -372,6 +384,28 @@ export function App() {
     return () => clearTimeout(t);
   }, [A?.sizes.length, B?.sizes.length, paneWidth, fitScale]);
 
+  const [exampleBusy, setExampleBusy] = useState(false);
+  const openExample = async () => {
+    setExampleBusy(true);
+    try {
+      const example = await makeExample();
+      const hashes = await Promise.all(example.files.map((f) => sha256(f.bytes)));
+      // PDFs may have been dropped while the example was being made.
+      if (versionsRef.current.length) return;
+      // Opened before: continue there instead of saving another copy.
+      const before = recent.find((w) => w.versions.length === hashes.length && w.versions.every((v) => hashes.includes(v.hash)));
+      if (before) return await restore(before);
+      example.files.forEach((f, i) => addVersion(f.bytes, f.name, hashes[i], true));
+      if (!commentText.trim()) setCommentText(example.comments);
+      setWsMeta({ title: example.title, custom: true, created: Date.now() });
+    } catch (error) {
+      console.warn('The example could not be made', error);
+      setStorageNote('The example could not be opened.');
+    } finally {
+      setExampleBusy(false);
+    }
+  };
+
   const newComparison = async () => {
     await doSave.current();
     wsIdRef.current = null;
@@ -420,6 +454,8 @@ export function App() {
     () => (al && A?.doc && B?.doc ? objectsFor({ id: A.id, label: A.label, doc: A.doc }, { id: B.id, label: B.label, doc: B.doc }) : []),
     [al, pairOv],
   );
+  /** Captions listed with their added or removed figure (change id → match id). */
+  const newCaptions = useMemo(() => (al && A?.doc && B?.doc ? captionsOfNewFigures(A.doc, B.doc, al, objMatches) : new Map<number, number>()), [al, objMatches]);
   const baseFigures = useMemo(() => objMatches.filter((m) => m.kind === 'figure'), [objMatches]);
   const [results, setResults] = useState<Map<ObjectMatch, FigureResult>>(new Map());
   const figStatus = useMemo(() => {
@@ -550,7 +586,7 @@ export function App() {
       const s = line >= 0 ? doc.sections[doc.lines[line].section] : undefined;
       return s ? `${s.number} ${s.title}`.trim() : '';
     };
-    const out: Entry[] = al.changes.map((c) => ({ key: `t${c.id}`, type: 'text' as const, change: c, pos: c.bPage * 1e4 + c.bBox[1], section: c.section }));
+    const out: Entry[] = al.changes.filter((c) => !newCaptions.has(c.id)).map((c) => ({ key: `t${c.id}`, type: 'text' as const, change: c, pos: c.bPage * 1e4 + c.bBox[1], section: c.section }));
     for (const m of figs) {
       const status = statusOf(m);
       if (status === 'identical') continue;
@@ -581,7 +617,7 @@ export function App() {
       out.push({
         key: `f${m.id}`,
         type: 'figure',
-        fig: { matchId: m.id, title, status, detail, aPage: oa?.page ?? null, bPage: ob?.page ?? null, uncertain },
+        fig: { matchId: m.id, title, status, detail, aPage: oa?.page ?? null, bPage: ob?.page ?? null, uncertain, caption: status === 'added' || status === 'removed' ? captionText((ob ?? oa)!) : undefined },
         pos,
         section: ob ? secName(db, ob.lines[0] ?? -1) : oa ? secName(da, oa.lines[0] ?? -1) : '',
       });
@@ -604,7 +640,7 @@ export function App() {
       });
     }
     return out.sort((x, y) => x.pos - y.pos);
-  }, [al, figs, objMatches, statusOf, figStatus, figError, anchors]);
+  }, [al, figs, objMatches, newCaptions, statusOf, figStatus, figError, anchors]);
 
   // ---- Review comments ----
   const parsed = useMemo(() => (commentText.trim() ? parseComments(commentText) : null), [commentText]);
@@ -684,6 +720,7 @@ export function App() {
 
   // ---- PDF export ----
   const [exportOpen, setExportOpen] = useState(false);
+  const [helpOpen, setHelpOpen] = useState(false);
   const runExport = async (opts: ExportOptions) => {
     if (!al || !A?.doc || !B?.doc) return;
     const exportFilters: Filters = { text: true, numeric: true, equations: true, moved: true, figures: true, renumber: opts.minor, toc: opts.minor };
@@ -723,7 +760,7 @@ export function App() {
         });
       } else if (e.type === 'figure') {
         const [text, tone] = FIG_BADGE[e.fig.status];
-        items.push({ badge: text, tone: tone === 'num' ? 'fig' : tone, pages: `p.${(e.fig.aPage ?? -1) + 1 || '-'} -> p.${(e.fig.bPage ?? -1) + 1 || '-'}`, text: `${e.fig.title}${e.fig.uncertain ? ' (uncertain match)' : ''}: ${e.fig.detail}`, bPage: e.fig.bPage, aPage: e.fig.aPage, section: e.section });
+        items.push({ badge: text, tone: tone === 'num' ? 'fig' : tone, pages: `p.${(e.fig.aPage ?? -1) + 1 || '-'} -> p.${(e.fig.bPage ?? -1) + 1 || '-'}`, text: `${e.fig.title}${e.fig.uncertain ? ' (uncertain match)' : ''}: ${e.fig.caption ?? e.fig.detail}`, bPage: e.fig.bPage, aPage: e.fig.aPage, section: e.section });
       } else {
         items.push({ badge: 'Renumbered', tone: 'ren', pages: `p.${e.aPage + 1} -> p.${e.bPage + 1}`, text: e.label, bPage: e.bPage, aPage: e.aPage, section: e.section });
       }
@@ -797,7 +834,7 @@ export function App() {
 
   const exportComments = useCallback(() => (B ? annotateMarkdown(commentText, resolutions, B.label) : commentText), [commentText, resolutions, B?.label]);
 
-  const visibleChange = useCallback((c: Alignment['changes'][number]) => changeVisible(c, filters), [filters]);
+  const visibleChange = useCallback((c: Alignment['changes'][number]) => (newCaptions.has(c.id) ? filters.figures : changeVisible(c, filters)), [filters, newCaptions]);
   const figVisible = filters.figures;
   const marksA = useMemo(() => {
     if (!al || !A?.doc) return new Map();
@@ -925,13 +962,16 @@ export function App() {
   // also when it was already selected.
   const [reveal, setReveal] = useState<{ key: string; n: number } | null>(null);
   const onMarkClick = useCallback(
-    (key: string) => {
+    (mark: string) => {
+      // The caption of an added or removed figure has no entry of its own.
+      const figure = mark.startsWith('t') ? newCaptions.get(+mark.slice(1)) : undefined;
+      const key = figure === undefined ? mark : `f${figure}`;
       select(key);
       setTab(key.startsWith('c') ? 'comments' : 'changes');
       setReveal((r) => ({ key, n: (r?.n ?? 0) + 1 }));
-      if (key.startsWith('f')) openCompare(+key.slice(1));
+      if (mark.startsWith('f')) openCompare(+mark.slice(1));
     },
-    [select, openCompare],
+    [select, openCompare, newCaptions],
   );
 
   // Synchronised scrolling: only the pane the user is actually scrolling leads.
@@ -980,22 +1020,24 @@ export function App() {
   // Keyboard: j/n next change, k/p previous, Esc clears the selection.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (!al || compare || e.ctrlKey || e.metaKey || e.altKey) return;
+      if (compare || e.ctrlKey || e.metaKey || e.altKey || document.querySelector('.modal')) return;
       const t = e.target as HTMLElement;
       if (t.closest('input, textarea, select, [contenteditable]')) return;
+      if (e.key === 'g') {
+        const boxes = document.querySelectorAll<HTMLInputElement>('.pagebox input');
+        if (!boxes.length) return;
+        boxes[boxes.length - 1].focus();
+        e.preventDefault();
+        return;
+      }
+      if (!al) return;
       if (e.key === 'Escape') {
-        if (selected !== null && !document.querySelector('.modal')) setSelected(null);
+        setSelected(null);
         return;
       }
       const list = entries.filter((x) => filters[entryCategory(x)]);
       if (!list.length) return;
       const idx = selected === null ? -1 : list.findIndex((x) => x.key === selected);
-      if (e.key === 'g') {
-        const boxes = document.querySelectorAll<HTMLInputElement>('.pagebox input');
-        boxes[boxes.length - 1]?.focus();
-        e.preventDefault();
-        return;
-      }
       if (e.key === 'j' || e.key === 'n') select(list[Math.min(list.length - 1, idx + 1)].key);
       else if (e.key === 'k' || e.key === 'p') select(list[Math.max(0, idx - 1)].key);
       else return;
@@ -1052,7 +1094,7 @@ export function App() {
         <div class="versions">
           {versions.map((v) => (
             <span key={v.id} class={`vchip ${v.error ? 'err' : ''}`} title={v.error ?? (v.titleLabel ? `${v.name}\nThe document itself says ${v.titleLabel}` : v.name)}>
-              {v.label}
+              <span class="vl">{shortLabel(v)}</span>
               {v.titleLabel && <span class="vwarn"> ⚠ says {v.titleLabel}</span>}
               {!v.doc && !v.error && <span class="prog" style={{ width: `${Math.round(v.progress * 100)}%` }} />}
               <button
@@ -1097,7 +1139,7 @@ export function App() {
             >
               {versions.map((v) => (
                 <option key={v.id} value={v.id}>
-                  {v.label}
+                  {shortLabel(v)}
                 </option>
               ))}
             </select>
@@ -1122,7 +1164,7 @@ export function App() {
             >
               {versions.map((v) => (
                 <option key={v.id} value={v.id}>
-                  {v.label}
+                  {shortLabel(v)}
                 </option>
               ))}
             </select>
@@ -1132,6 +1174,11 @@ export function App() {
           {al && (
             <button class="btn" title="Export the comparison as a PDF to send to others" onClick={() => setExportOpen(true)}>
               ⤓ Export
+            </button>
+          )}
+          {versions.length > 0 && (
+            <button class="btn" title="How the viewer works, and where your PDFs are kept" onClick={() => setHelpOpen(true)}>
+              ? Help
             </button>
           )}
           <button
@@ -1174,33 +1221,17 @@ export function App() {
       {versions.length === 0 ? (
         <main class="welcome">
           <div class="drop">
-            <h2>Compare versions of an analysis note or paper draft</h2>
-            <p>Drop two or more PDF versions here, or</p>
-            <button class="btn primary" onClick={() => fileInput.current?.click()}>
-              Choose PDFs
-            </button>
-            <ul class="how">
-              <li>Text is compared word by word, ignoring line numbers, page numbers and reflowed lines.</li>
-              <li>Figures are matched across versions (also when renumbered) and compared visually.</li>
-              <li>Paste your review comments (Markdown) to see where <code>L123</code>, <code>Figure 4</code> and friends ended up in the new version.</li>
-            </ul>
-            <p class="small">
-              Everything runs in this browser tab: the PDFs and comments are never uploaded. Analysed versions are cached in this browser only.{' '}
-              <button
-                class="link"
-                onClick={async () => {
-                  if (!confirm('Remove all saved comparisons, stored PDFs and cached analyses from this browser?')) return;
-                  await clearCache();
-                  await clearWorkspaces().catch(() => {});
-                  storageSet('pdfdiff.comments', '');
-                  setCommentText('');
-                  setRecent([]);
-                }}
-              >
-                Clear stored data
+            <h2>See what changed between two versions of a note</h2>
+            <p class="lead">Drop two PDFs of an LHCb analysis note or paper draft here. You get them side by side, with every changed word, number and figure marked.</p>
+            <div class="start">
+              <button class="btn primary" onClick={() => fileInput.current?.click()}>
+                Choose PDFs
               </button>
-            </p>
-            <p class="small">Keys: j/n next change, k/p previous, g go to page; in the figure comparison 1–4 switch views, Esc closes.</p>
+              <button class="btn big" title="Two short versions of an invented note, with a few review comments" disabled={exampleBusy} onClick={openExample}>
+                {exampleBusy ? 'Opening the example…' : 'Try an example'}
+              </button>
+            </div>
+            <p class="private">Your PDFs stay on your computer. Nothing is uploaded.</p>
             {recent.length > 0 && (
               <section class="recent">
                 <h3>Recent comparisons</h3>
@@ -1243,7 +1274,24 @@ export function App() {
                 </ul>
               </section>
             )}
+            <p class="small stored">
+              Comparisons are saved in this browser only.{' '}
+              <button
+                class="link"
+                onClick={async () => {
+                  if (!confirm('Remove all saved comparisons, stored PDFs and cached analyses from this browser?')) return;
+                  await clearCache();
+                  await clearWorkspaces().catch(() => {});
+                  storageSet('pdfdiff.comments', '');
+                  setCommentText('');
+                  setRecent([]);
+                }}
+              >
+                Clear stored data
+              </button>
+            </p>
           </div>
+          <Guide />
         </main>
       ) : (
         <main class="work">
@@ -1344,7 +1392,7 @@ export function App() {
               v ? (
                 <div class="col" key={v.id}>
                   <div class="col-head">
-                    <strong>{v.label}</strong>
+                    <strong title={v.name}>{shortLabel(v)}</strong>
                     {v.sizes.length > 0 && <PageBox control={i === 0 ? ctlA : ctlB} numPages={v.sizes.length} onGo={(p) => goToPage(i === 0 ? 'a' : 'b', p)} />}
                     <span class="fname">{v.name}</span>
                     {v.doc && <span class="meta">{v.doc.numPages} pages{v.doc.hasLineNumbers ? ' · line numbers' : ''}</span>}
@@ -1379,6 +1427,7 @@ export function App() {
       {dragging && <div class="dropmask">Drop PDFs to add them</div>}
       {compare && <CompareModal req={compare} onClose={() => setCompare(null)} />}
       {repairReq && <PairDialog req={repairReq} onApply={applyPairing} onClose={() => setRepairId(null)} />}
+      {helpOpen && <HelpDialog onClose={() => setHelpOpen(false)} />}
       {exportOpen && A && B && (
         <ExportDialog aLabel={A.label} bLabel={B.label} hasComments={resolutions.length > 0} onExport={runExport} onClose={() => setExportOpen(false)} />
       )}

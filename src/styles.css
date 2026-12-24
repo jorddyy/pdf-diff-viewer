@@ -5,6 +5,7 @@
   --muted: #667085;
   --line: #d9d6cf;
   --accent: #2d5bd7;
+  --on-accent: #ffffff;
   --page-shadow: 0 1px 3px rgb(0 0 0 / 0.18);
   --del: rgb(220 38 38 / 0.28);
   --del-strong: #b42318;
@@ -35,6 +36,7 @@
     --muted: #9aa0aa;
     --line: #34363c;
     --accent: #7aa2ff;
+    --on-accent: #10131a;
     --page-shadow: 0 1px 4px rgb(0 0 0 / 0.6);
     --del-strong: #ff8a80;
     --ins-strong: #6ee7a0;
@@ -54,6 +56,7 @@
   --muted: #9aa0aa;
   --line: #34363c;
   --accent: #7aa2ff;
+  --on-accent: #10131a;
   --page-shadow: 0 1px 4px rgb(0 0 0 / 0.6);
   --del-strong: #ff8a80;
   --ins-strong: #6ee7a0;
@@ -112,7 +115,7 @@ button {
 .btn.primary {
   background: var(--accent);
   border-color: var(--accent);
-  color: #fff;
+  color: var(--on-accent);
   padding: 7px 16px;
 }
 
@@ -129,7 +132,7 @@ select {
 .top {
   display: flex;
   align-items: center;
-  gap: 16px;
+  gap: 6px 14px;
   padding: 6px 12px;
   border-bottom: 1px solid var(--line);
   background: var(--panel);
@@ -165,6 +168,14 @@ select {
   border-radius: 12px;
   padding: 2px 4px 2px 10px;
   font-weight: 600;
+}
+
+.vchip .vl,
+.pair select {
+  max-width: 7em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .vchip .vwarn {
@@ -208,23 +219,152 @@ select {
 /* Welcome */
 .welcome {
   flex: 1;
-  display: grid;
-  place-items: center;
-  padding: 16px;
+  min-height: 0;
+  overflow: auto;
+  padding: 32px 16px 48px;
+}
+
+.welcome > * {
+  max-width: 860px;
+  margin-inline: auto;
 }
 
 .drop {
   border: 2px dashed var(--line);
   border-radius: 12px;
-  padding: 40px 32px;
+  padding: 36px 32px 28px;
   text-align: center;
-  max-width: 560px;
   background: var(--panel);
 }
 
 .drop h2 {
-  margin-top: 0;
-  font-size: 20px;
+  margin: 0;
+  font-size: 26px;
+  line-height: 1.25;
+  text-wrap: balance;
+}
+
+.drop .lead {
+  max-width: 34em;
+  margin: 12px auto 20px;
+  font-size: 16px;
+  line-height: 1.5;
+  text-wrap: balance;
+}
+
+.drop .stored {
+  margin: 18px 0 0;
+}
+
+.start {
+  display: flex;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.btn.big {
+  padding: 7px 16px;
+}
+
+.drop .private {
+  margin: 16px 0 0;
+  font-weight: 600;
+}
+
+/* Guide: on the welcome page and in the Help dialog */
+.guide {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr));
+  gap: 28px 40px;
+  line-height: 1.55;
+}
+
+.welcome .guide {
+  margin-top: 36px;
+}
+
+.guide h3 {
+  margin: 0 0 8px;
+  font-size: 16px;
+}
+
+.guide p,
+.guide ol,
+.guide ul,
+.guide dl {
+  margin: 0 0 10px;
+}
+
+.guide ol,
+.guide ul {
+  padding-left: 20px;
+}
+
+.guide li + li {
+  margin-top: 6px;
+}
+
+.guide a {
+  color: var(--accent);
+}
+
+.guide dl > div {
+  display: grid;
+  grid-template-columns: 92px 1fr;
+  gap: 10px;
+  align-items: baseline;
+  padding: 3px 0;
+}
+
+.guide dd {
+  margin: 0;
+}
+
+.guide mark {
+  color: inherit;
+  padding: 1px 5px;
+  border-radius: 3px;
+  white-space: nowrap;
+}
+
+.guide mark.del {
+  background: var(--del);
+  text-decoration: line-through;
+}
+
+.guide mark.ins {
+  background: var(--ins);
+}
+
+.guide mark.num {
+  background: var(--num);
+}
+
+.guide mark.mv {
+  background: var(--mv-soft);
+  border-bottom: 2px solid var(--mv-strong);
+  border-radius: 3px 3px 0 0;
+}
+
+kbd {
+  display: inline-block;
+  min-width: 1.7em;
+  padding: 0 5px;
+  border: 1px solid var(--line);
+  border-bottom-width: 2px;
+  border-radius: 4px;
+  background: var(--panel);
+  font: 12px/1.5 ui-monospace, monospace;
+  text-align: center;
+}
+
+.modal.help {
+  max-width: 900px;
+}
+
+.modal.help .modal-body {
+  padding: 20px 24px;
 }
 
 .small {
@@ -286,6 +426,21 @@ select {
   display: flex;
   gap: 8px;
   align-items: baseline;
+}
+
+.col-head > * {
+  flex: none;
+}
+
+.col-head strong {
+  max-width: 40%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.col-head .fname {
+  flex: 0 1 auto;
+  min-width: 0;
 }
 
 .fname,
@@ -1050,14 +1205,6 @@ code {
   padding: 0 3px;
 }
 
-.how {
-  text-align: left;
-  margin: 18px auto 12px;
-  padding-left: 20px;
-  max-width: 460px;
-  line-height: 1.5;
-}
-
 .btn.on {
   border-color: var(--accent);
   color: var(--accent);
@@ -1233,7 +1380,11 @@ code {
   background: none;
   color: var(--muted);
   cursor: pointer;
-  max-width: 340px;
+  text-align: left;
+  /* Takes the room that is left and never pushes the header onto a second row. */
+  flex: 1 1 60px;
+  min-width: 0;
+  max-width: max-content;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

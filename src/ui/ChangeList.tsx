@@ -35,6 +35,8 @@ export interface FigureInfo {
   detail: string;
   aPage: number | null;
   bPage: number | null;
+  /** Added and removed figures: the caption, which is not listed separately. */
+  caption?: string;
   /** The pair is uncertain: `keep` confirms it, the others fit about as well (best first). */
   uncertain?: { keep: PairOverride; others: PairOverride[] };
 }
@@ -258,6 +260,11 @@ export function ChangeList({ entries, filters, setFilters, selected, onSelect, r
                       </button>
                     )}
                   </div>
+                  {e.fig.caption && (
+                    <div class={`snip ${e.fig.status === 'removed' ? 'old' : 'new'}`}>
+                      <mark class={e.fig.status === 'removed' ? 'del' : 'ins'}>{e.fig.caption}</mark>
+                    </div>
+                  )}
                   {e.fig.uncertain && <Uncertain info={e.fig.uncertain} onPair={selected === e.key ? onPair : undefined} onMore={() => onRepair?.(e.fig.matchId)} />}
                 </div>
               </>

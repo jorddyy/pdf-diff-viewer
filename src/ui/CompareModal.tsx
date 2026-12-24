@@ -90,7 +90,12 @@ export function CompareModal({ req, onClose }: { req: CompareRequest; onClose: (
       });
       const key = `${side}${ref.page}`;
       let job = pages.get(key);
-      if (!job) pages.set(key, (job = renderRegionsToCanvases(ref.pdf, ref.page, group.map((r) => r.rect), width)));
+      if (!job) {
+        job = renderRegionsToCanvases(ref.pdf, ref.page, group.map((r) => r.rect), width);
+        pages.set(key, job);
+        // Forget a failed page, so that Retry draws it again.
+        job.catch(() => pages.delete(key));
+      }
       return job.then((cs) => cs[group.indexOf(ref)]);
     };
   }, [req]);
@@ -156,6 +161,12 @@ interface Rendered {
 function PairView({ pair, panels, diffs, mode, aLabel, bLabel }: { pair: ComparePair; panels: Panels; diffs: Differ; mode: Mode; aLabel: string; bLabel: string }) {
   const [img, setImg] = useState<Rendered | null>(null);
   const [diff, setDiff] = useState<string | null>(null);
+  const [failed, setFailed] = useState<'panel' | 'diff' | null>(null);
+  const [attempt, setAttempt] = useState(0);
+  const retry = () => {
+    setFailed(null);
+    setAttempt((n) => n + 1);
+  };
   const [blinkB, setBlinkB] = useState(false);
   const [swipe, setSwipe] = useState(50);
 
@@ -168,19 +179,24 @@ function PairView({ pair, panels, diffs, mode, aLabel, bLabel }: { pair: Compare
       for (const u of [a, b]) if (u) urls.push(u);
       if (cancelled) return;
       setImg({ ca, cb, a, b, width: (ca ?? cb)?.width ?? 0 });
-    })().catch((error) => console.warn('Panel rendering failed', error));
+    })().catch((error) => {
+      console.warn('Panel rendering failed', error);
+      if (!cancelled) setFailed('panel');
+    });
     return () => {
       cancelled = true;
       urls.forEach((u) => URL.revokeObjectURL(u));
     };
-  }, [pair, panels]);
+  }, [pair, panels, attempt]);
 
   // The difference image needs a registration search: only on request.
   useEffect(() => {
     if (mode !== 'diff' || !img?.ca || !img.cb || diff) return;
     let cancelled = false;
     const { ca, cb } = img;
-    diffs(rasterOf(ca), rasterOf(cb))
+    // Reading the pixels can fail too: keep it inside the promise.
+    Promise.resolve()
+      .then(() => diffs(rasterOf(ca), rasterOf(cb)))
       .then((d) => {
         if (cancelled) return null;
         const c = document.createElement('canvas');
@@ -192,11 +208,15 @@ function PairView({ pair, panels, diffs, mode, aLabel, bLabel }: { pair: Compare
       .then((url) => {
         if (url && !cancelled) setDiff(url);
         else if (url) URL.revokeObjectURL(url);
-      }, (error) => console.warn('Difference image failed', error));
+      })
+      .catch((error) => {
+        console.warn('Difference image failed', error);
+        if (!cancelled) setFailed('diff');
+      });
     return () => {
       cancelled = true;
     };
-  }, [mode, img, diff]);
+  }, [mode, img, diff, attempt]);
   useEffect(() => () => { if (diff) URL.revokeObjectURL(diff); }, [diff]);
 
   useEffect(() => {
@@ -205,6 +225,15 @@ function PairView({ pair, panels, diffs, mode, aLabel, bLabel }: { pair: Compare
     return () => clearInterval(t);
   }, [mode]);
 
+  const problem = (what: string) => (
+    <div class="missing" role="alert">
+      {what}{' '}
+      <button class="link" onClick={retry}>
+        Try again
+      </button>
+    </div>
+  );
+  if (!img && failed) return <div class="pair-view">{problem(`${pair.label} could not be drawn.`)}</div>;
   if (!img) return <div class="pair-view loading">Rendering {pair.label}…</div>;
   const both = img.a && img.b;
   const effective: Mode = both ? mode : 'side';
@@ -241,7 +270,7 @@ function PairView({ pair, panels, diffs, mode, aLabel, bLabel }: { pair: Compare
           <div class="tag">
             <span class="legend old">only in {aLabel}</span> <span class="legend new">only in {bLabel}</span>
           </div>
-          {diff ? <img src={diff} alt={`Difference of ${pair.label}`} /> : <div class="missing">Computing the difference…</div>}
+          {diff ? <img src={diff} alt={`Difference of ${pair.label}`} /> : failed === 'diff' ? problem('The difference could not be computed.') : <div class="missing">Computing the difference…</div>}
         </div>
       )}
       {effective === 'swipe' && (

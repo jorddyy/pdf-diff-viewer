@@ -54,7 +54,9 @@ as previews and reuses slow pages at full resolution when they fit.
 
 ## Using it
 
-Open the page, drop two or more PDFs on it.
+Open the page, drop two or more PDFs on it. "Try an example" on the welcome page
+opens two versions of an invented note, with review comments; **Help** in the
+header explains the viewer while you compare.
 
 - The change list (left) groups changes by section. Filters: text, numbers
   (only numbers changed, e.g. results), moved text, figures, renumbering
