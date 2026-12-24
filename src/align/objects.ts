@@ -1,6 +1,7 @@
 import type { DocModel, DocObject, ObjectKind, Rect } from '../extract/types';
 import { continuedFigures, figureRoots } from './continuedFigures';
 import { TokState, type Alignment } from './align';
+import { markUncertain } from './uncertain';
 
 export type FigureStatus = 'identical' | 'changed' | 'pending' | 'added' | 'removed';
 
@@ -28,6 +29,8 @@ export interface ObjectMatch {
   parts: PartMatch[];
   /** Figures only: some panel is placed at another size (a 2 × 2 grid made one column). */
   resized?: boolean;
+  /** Figures only: the match is uncertain, these pairs of objects fit about as well (best first). */
+  alternatives?: { a: number; b: number }[];
   /** Additional page-local objects belonging to this logical figure, in reading order. */
   continuations?: { a: number[]; b: number[] };
 }
@@ -132,13 +135,15 @@ export function matchObjects(A: DocModel, B: DocModel, al: Alignment, overrides:
   const usedA = new Set(tailsA);
   const usedB = new Set(tailsB);
   const pairs: [number, number, number][] = [];
+  const settledA = new Set<number>();
+  const settledB = new Set<number>();
   // The user's choices come first and keep their objects out of the automatic matching.
   const find = (doc: DocModel, kind: ObjectKind, number: string) => doc.objects.find((o) => o.kind === kind && o.number === number);
   for (const ov of overrides) {
     const oa = ov.a ? find(A, ov.kind, ov.a) : undefined;
     const ob = ov.b ? find(B, ov.kind, ov.b) : undefined;
-    if (oa) usedA.add(oa.id);
-    if (ob) usedB.add(ob.id);
+    if (oa) usedA.add(oa.id), settledA.add(oa.id);
+    if (ob) usedB.add(ob.id), settledB.add(ob.id);
     if (oa && ob) {
       pairs.push([oa.id, ob.id, 1]);
     }
@@ -232,6 +237,7 @@ export function matchObjects(A: DocModel, B: DocModel, al: Alignment, overrides:
     m.resized = resized({ parts: panelsA.map((p) => p.rect) }, { parts: panelsB.map((p) => p.rect) }, m.parts);
     if (m.parts.length && m.parts.every((p) => p.sameHash)) m.status = m.resized ? 'changed' : 'identical';
   }
+  markUncertain(out, A, B, settledA, settledB);
   // Order by position in the new version (removed objects by their old position).
   const pos = (m: ObjectMatch) => (m.b !== null ? B.objects[m.b].page * 1e4 + B.objects[m.b].box[1] : A.objects[m.a!].page * 1e4 + A.objects[m.a!].box[1] - 0.5);
   out.sort((x, y) => pos(x) - pos(y));

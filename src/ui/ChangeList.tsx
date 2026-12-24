@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'preact/hooks';
 import type { Change, Segment } from '../align/align';
-import type { FigureStatus } from '../align/objects';
+import type { FigureStatus, PairOverride } from '../align/objects';
 import { markClass } from './marks';
 
 export interface Filters {
@@ -35,6 +35,8 @@ export interface FigureInfo {
   detail: string;
   aPage: number | null;
   bPage: number | null;
+  /** The pair is uncertain: `keep` confirms it, the others fit about as well (best first). */
+  uncertain?: { keep: PairOverride; others: PairOverride[] };
 }
 
 export type Entry =
@@ -83,6 +85,37 @@ function Segs({ segs, cls }: { segs: Segment[]; cls: string }) {
   );
 }
 
+/** How many alternatives an entry names; the pair dialog lists the others. */
+const SHOWN = 3;
+
+/** Names the pairs that fit about as well; clickable once the entry is selected. */
+function Uncertain({ info, onPair, onMore }: { info: NonNullable<FigureInfo['uncertain']>; onPair?: (p: PairOverride) => void; onMore: () => void }) {
+  const act = (label: string, title: string, run: () => void) => (
+    <button
+      class="link"
+      title={title}
+      onClick={(ev) => {
+        ev.stopPropagation();
+        run();
+      }}
+    >
+      {label}
+    </button>
+  );
+  const more = info.others.length - SHOWN;
+  return (
+    <div class="snip unsure">
+      <strong>Uncertain match.</strong> Fits about as well: Figure{' '}
+      {info.others.slice(0, SHOWN).flatMap((p, i) => {
+        const label = `${p.a} → ${p.b}`;
+        return [i ? ', ' : null, onPair ? act(label, `Pair Figure ${p.a} with Figure ${p.b} instead`, () => onPair(p)) : label];
+      })}
+      {more > 0 && (onPair ? [', ', act(`${more} more…`, 'Choose from all figures', onMore)] : `, ${more} more`)}
+      {onPair && [' · ', act('Keep this pair', 'This pair is right: remove the warning', () => onPair(info.keep))]}
+    </div>
+  );
+}
+
 const pageRef = (p: number | null) => (p === null ? '—' : `p.${p + 1}`);
 
 interface Props {
@@ -98,10 +131,12 @@ interface Props {
   onCompare: (matchId: number) => void;
   /** Change which object a figure/table/equation is paired with. */
   onRepair?: (matchId: number) => void;
+  /** Settle an uncertain figure pair. */
+  onPair?: (pair: PairOverride) => void;
   note?: string;
 }
 
-export function ChangeList({ entries, filters, setFilters, selected, onSelect, reveal, follow, onCompare, onRepair, note }: Props) {
+export function ChangeList({ entries, filters, setFilters, selected, onSelect, reveal, follow, onCompare, onRepair, onPair, note }: Props) {
   const listRef = useRef<HTMLDivElement>(null);
   const counts: Record<keyof Filters, number> = { text: 0, numeric: 0, equations: 0, moved: 0, figures: 0, renumber: 0, toc: 0 };
   for (const e of entries) counts[entryCategory(e)]++;
@@ -223,6 +258,7 @@ export function ChangeList({ entries, filters, setFilters, selected, onSelect, r
                       </button>
                     )}
                   </div>
+                  {e.fig.uncertain && <Uncertain info={e.fig.uncertain} onPair={selected === e.key ? onPair : undefined} onMore={() => onRepair?.(e.fig.matchId)} />}
                 </div>
               </>
             );

@@ -3,7 +3,7 @@ import type { PDFDocumentProxy } from 'pdfjs-dist';
 import { extractInBrowser, openForCompare, openForDisplay, sha256, type PageSize } from './pdf/load';
 import { clearCache, getCached, getFigureResults, putCached, putFigureResults, type FigureResult } from './pdf/cache';
 import { alignDocs, type Alignment } from './align/align';
-import type { DocModel } from './extract/types';
+import type { DocModel, DocObject } from './extract/types';
 import { sameVersion, versionInName, versionKey } from './extract/versionLabel';
 import { PANE_PAD, PageBox, PaneControl, PdfPane, type InputKind } from './ui/PdfPane';
 import { ChangeList, DEFAULT_FILTERS, FIG_BADGE, badge, changeVisible, entryCategory, type Entry, type Filters, type Follower } from './ui/ChangeList';
@@ -435,8 +435,14 @@ export function App() {
     return r?.parts ? { ...m, parts: r.parts, resized: r.resized } : m;
   }), [baseFigures, figStatus]);
   const [figError, setFigError] = useState<string | null>(null);
+  // The pair the user just chose: match ids change with the pairing, so find its entry again.
+  const justPaired = useRef<PairOverride | null>(null);
   useEffect(() => {
-    setSelected(null);
+    const o = justPaired.current;
+    justPaired.current = null;
+    const number = (doc: DocModel | null | undefined, id: number | null) => (doc && id !== null ? doc.objects[id].number : null);
+    const m = o?.kind === 'figure' ? objMatches.find((x) => x.kind === 'figure' && (o.a !== null ? number(A?.doc, x.a) === o.a : number(B?.doc, x.b) === o.b)) : undefined;
+    setSelected(m && m.status !== 'identical' ? `f${m.id}` : null);
     setResults(new Map());
     setFigError(null);
   }, [al, objMatches]);
@@ -561,6 +567,11 @@ export function App() {
       } else if (status === 'pending') detail = figError ? 'Comparison unavailable; change status unknown.' : 'Comparing the graphics…';
       else if (status === 'added') detail = 'New in this version.';
       else if (status === 'removed') detail = 'Not in the new version.';
+      // Only numbered figures can be named, and chosen by the user.
+      const pair = (a: DocObject, b: DocObject): PairOverride[] => (a.number && b.number ? [{ kind: 'figure', a: a.number, b: b.number }] : []);
+      const [keep] = oa && ob ? pair(oa, ob) : [];
+      const others = (m.alternatives ?? []).flatMap((x) => pair(da.objects[x.a], db.objects[x.b]));
+      const uncertain = keep && others.length ? { keep, others } : undefined;
       let pos: number;
       if (ob) pos = ob.page * 1e4 + ob.box[1];
       else {
@@ -570,7 +581,7 @@ export function App() {
       out.push({
         key: `f${m.id}`,
         type: 'figure',
-        fig: { matchId: m.id, title, status, detail, aPage: oa?.page ?? null, bPage: ob?.page ?? null },
+        fig: { matchId: m.id, title, status, detail, aPage: oa?.page ?? null, bPage: ob?.page ?? null, uncertain },
         pos,
         section: ob ? secName(db, ob.lines[0] ?? -1) : oa ? secName(da, oa.lines[0] ?? -1) : '',
       });
@@ -712,7 +723,7 @@ export function App() {
         });
       } else if (e.type === 'figure') {
         const [text, tone] = FIG_BADGE[e.fig.status];
-        items.push({ badge: text, tone: tone === 'num' ? 'fig' : tone, pages: `p.${(e.fig.aPage ?? -1) + 1 || '-'} -> p.${(e.fig.bPage ?? -1) + 1 || '-'}`, text: `${e.fig.title}: ${e.fig.detail}`, bPage: e.fig.bPage, aPage: e.fig.aPage, section: e.section });
+        items.push({ badge: text, tone: tone === 'num' ? 'fig' : tone, pages: `p.${(e.fig.aPage ?? -1) + 1 || '-'} -> p.${(e.fig.bPage ?? -1) + 1 || '-'}`, text: `${e.fig.title}${e.fig.uncertain ? ' (uncertain match)' : ''}: ${e.fig.detail}`, bPage: e.fig.bPage, aPage: e.fig.aPage, section: e.section });
       } else {
         items.push({ badge: 'Renumbered', tone: 'ren', pages: `p.${e.aPage + 1} -> p.${e.bPage + 1}`, text: e.label, bPage: e.bPage, aPage: e.aPage, section: e.section });
       }
@@ -765,12 +776,13 @@ export function App() {
         }
         if (!ob) continue;
         const panels = figurePanels(B.doc, m, 'b', true);
+        const unsure = oa?.number && m.alternatives ? ` Compared with Figure ${oa.number} (uncertain match).` : '';
         const states = panelStates(m, st, figStatus.get(m.id)?.diffs, 'b', panels.length, CHANGED_THRESHOLD);
         panels.forEach(({ page, rect: box }, j) => {
           const s2 = states[j];
           if (s2 === 'same' || s2 === 'pending') return;
           const panel = panels.length > 1 ? ` panel (${'abcdefghijklmnopqrstuvwxyz'[j] ?? j + 1})` : '';
-          specs.push({ page, type: 'Square', rects: [box], tone: s2 === 'new' ? 'ins' : 'fig', contents: st === 'added' ? `New ${name.toLowerCase()}.` : `${name}${panel}: ${s2 === 'unpaired' ? 'no confirmed counterpart' : s2 === 'new' ? 'new' : 'changed'} since ${A.label}.` });
+          specs.push({ page, type: 'Square', rects: [box], tone: s2 === 'new' ? 'ins' : 'fig', contents: st === 'added' ? `New ${name.toLowerCase()}.` : `${name}${panel}: ${s2 === 'unpaired' ? 'no confirmed counterpart' : s2 === 'new' ? 'new' : 'changed'} since ${A.label}.${unsure}` });
         });
       }
       bytes = await buildAnnotated(B.bytes, B.doc, specs, `Changes since ${A.label} (${A.name}), made with the PDF diff viewer`);
@@ -814,7 +826,7 @@ export function App() {
         ? m.parts
         : Array.from({ length: Math.max(panelsA.length, panelsB.length) }, (_, i) => ({ a: i < panelsA.length ? i : null, b: i < panelsB.length ? i : null, sameHash: false }));
       setCompare({
-        title: (oa && ob && oa.number !== ob.number ? `Figure ${oa.number} → ${ob.number}` : `Figure ${(ob ?? oa)?.number ?? ''}`).trim(),
+        title: (oa && ob && oa.number !== ob.number ? `Figure ${oa.number} → ${ob.number}` : `Figure ${(ob ?? oa)?.number ?? ''}`).trim() + (m.alternatives ? ' · uncertain match' : ''),
         aLabel: A.label,
         bLabel: B.label,
         pairs: parts.map((p, i) => {
@@ -858,6 +870,7 @@ export function App() {
       const rest = (all[key] ?? []).filter((x) => x.kind !== o.kind || ((o.a === null || (x.a !== o.a)) && (o.b === null || x.b !== o.b)));
       return { ...all, [key]: [...rest, o] };
     });
+    justPaired.current = o;
     setRepairId(null);
   };
 
@@ -1316,6 +1329,7 @@ export function App() {
                   follow={followRef}
                   onCompare={openCompare}
                   onRepair={setRepairId}
+                  onPair={applyPairing}
                   note={figError ?? (figs.some((m) => statusOf(m) === 'pending') ? 'Comparing figures in the background…' : undefined)}
                 />
               ) : (

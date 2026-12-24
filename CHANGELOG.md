@@ -7,6 +7,17 @@ The running version is shown next to the title in the app (hover for the commit)
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-24
+
+### Added
+- Figure pairs that rest on the caption alone are marked "Uncertain match" when
+  another figure's caption fits about as well. The entry names the
+  alternatives: select it to pair one of them instead, or keep the pair. The
+  Compare dialog and the PDF exports mention it too.
+
+### Changed
+- After choosing another pair for a figure, its entry stays selected.
+
 ## [0.6.1] - 2026-12-24
 
 ### Fixed

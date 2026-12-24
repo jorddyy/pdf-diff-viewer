@@ -16,7 +16,9 @@ notes:
   Renumbered figures are matched through their captions. When several multipart
   figures repeat a caption, corresponding passages nearby can distinguish the
   series even after sections move. If a pairing is wrong,
-  "Wrong pair?" on the entry lets you choose the right one. A figure that
+  "Wrong pair?" on the entry lets you choose the right one. Pairs that could
+  as well be others are marked "Uncertain match", with the alternatives one
+  click away. A figure that
   repeats its number on consecutive pages is paired from its first page.
   The viewer compares all its panels together, even when the page break
   moves. The Compare dialog shows each panel’s original page in both versions.
