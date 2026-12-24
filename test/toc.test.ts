@@ -32,3 +32,26 @@ it('uses the destination column to recognise wrapped and unnumbered contents ent
   markToc({ numPages: 2, lines, words } as DocModel);
   expect(lines.map((l) => l.kind)).toEqual([...Array(8).fill('toc'), 'body', 'body', 'toc', 'body']);
 });
+
+it('recognises a last contents page with only a few entries', () => {
+  const words: Word[] = [];
+  const lines: Line[] = [];
+  function row(page: number, title: string, target: string, right = 504) {
+    const id = lines.length;
+    const base = 100 + id * 14;
+    const boxes: [string, number, number][] = [[title, 72, 300], [target, right - 12, right]];
+    const ids = boxes.map(([text, x0, x1]) => words.push({ id: words.length, page, line: id, text, norm: text, box: [x0, base - 10, x1, base] }) - 1);
+    lines.push({ id, page, text: `${title} ${target}`, num: null, box: [72, base - 10, right, base], base, size: 12,
+      kind: 'body', words: ids, section: -1, object: -1 });
+  }
+  for (const name of ['Clay', 'Tools', 'Glazing', 'Firing', 'Pigments']) row(0, `${name} . . . . . .`, '7');
+  row(1, 'C Spare tiles', '41');
+  row(1, 'References', '44');
+  row(1, 'The final shelf held', '12');
+  row(1, 'D After the list has ended', '13');
+  // Not directly after a contents page.
+  row(3, 'E Another line', '14');
+
+  markToc({ numPages: 4, lines, words } as DocModel);
+  expect(lines.slice(5).map((l) => l.kind)).toEqual(['toc', 'toc', 'body', 'body', 'body']);
+});

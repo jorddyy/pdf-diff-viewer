@@ -3,7 +3,7 @@ import { unionAll } from '../extract/geometry';
 import { digitSkeleton } from '../extract/normalize';
 import { continuedFigures, figureRoots } from './continuedFigures';
 import { repeatedFigurePairs } from './repeatedFigures';
-import { diffSeq, type Op } from './diff';
+import { diffSeq, dropCoincidences, type Op } from './diff';
 import { intern, tokenize, type Token } from './tokens';
 
 export type ChangeKind = 'insert' | 'delete' | 'replace' | 'moved';
@@ -62,12 +62,13 @@ export interface Alignment {
   contextualFigures?: [number, number][];
 }
 
-const REF_WORD = /^(fig(ure)?s?|tab(le)?s?|eqs?|equations?|sec(tion)?s?|refs?|app(endix)?|appendices|chapters?|lines?|l)\.?$/i;
+const REF_WORD = /^(fig(ure)?s?|tab(le)?s?|eqs?|equations?|(sub)*sec(tion)?s?|refs?|app(endix)?|appendices|chapters?|lines?|l)\.?$/i;
 /**
- * Reference-like number: "3", "3.2", "A.3", "12a", or a range "17-19" (dashes
- * are normalised), optionally bracketed or followed by punctuation.
+ * Reference-like number: "3", "3.2", "A.3", "12a", a panel "53(d)", or a range
+ * "17-19" (dashes are normalised; "17-" when broken across lines), optionally
+ * bracketed or followed by punctuation.
  */
-const SECTION_NUM = /^[([]?(?:[A-Z]|\d+)(?:\.\d+)*[a-z]?(?:-(?:[A-Z]\.?)?\d+(?:\.\d+)*[a-z]?)?[)\],.;:]*$/;
+const SECTION_NUM = /^[([]?(?:[A-Z]|\d+)(?:\.\d+)*[a-z]?(?:-(?:[A-Z]\.?)?\d+(?:\.\d+)*[a-z]?)?(?:\([a-z](?:[-,][a-z])*\))?-?[)\],.;:]*$/;
 /** Whole number (no decimals), optionally "A." prefixed, bracketed or followed by punctuation. */
 const INT_TOKEN = /^[[(]?(?:[A-Z]\.)?\d+[a-z]?[\])]?[,.;:]?$/;
 /** Citation numbers: "[23]", "[7," and "8]" in "[7, 8]". */
@@ -94,9 +95,9 @@ export function classifyPair(x: string, y: string, prev: string[], headingFirst:
   if (!INT_TOKEN.test(x) || !INT_TOKEN.test(y)) return 'numeric';
   if (CITATION.test(x) && CITATION.test(y)) return 'renumber';
   if (EQ_NUMBER.test(x) && EQ_NUMBER.test(y)) return 'renumber';
-  // Lists after a reference word: "Figs. 12 and 13", "Tables 7, 8".
+  // Lists after a reference word: "Figs. 12 and 13", "Tables 7, 8", "Tables 31-" / "33".
   if (/^(and|&|-|–|to|,)$/.test(p1) && INT_TOKEN.test(p2) && REF_WORD.test(p3)) return 'renumber';
-  if (/^\d+,$/.test(p1) && REF_WORD.test(p2)) return 'renumber';
+  if (/^\d+[,-]$/.test(p1) && REF_WORD.test(p2)) return 'renumber';
   return 'numeric';
 }
 
@@ -161,10 +162,12 @@ export function alignDocs(A: DocModel, B: DocModel): Alignment {
   const sA = split(A, tokensA);
   const sB = split(B, tokensB);
 
-  const run = (a: number[], b: number[]): Segment2 => {
+  const run = (a: number[], b: number[], prose = false): Segment2 => {
     const sa = Int32Array.from(a, (i) => ia[i]);
     const sb = Int32Array.from(b, (i) => ib[i]);
-    const ops = diffSeq(sa, sb);
+    let ops = diffSeq(sa, sb);
+    // Prose only: a formula or heading is paired through its few common symbols.
+    if (prose) ops = dropCoincidences(ops, (k) => A.lines[tokensA[a[k]].line].kind === 'body');
     for (const op of ops) {
       if (op.type !== 'equal') continue;
       for (let k = 0; k < op.a1 - op.a0; k++) {
@@ -205,7 +208,7 @@ export function alignDocs(A: DocModel, B: DocModel): Alignment {
     return { a, b, sa, sb, ops };
   };
 
-  const body = run(sA.body, sB.body);
+  const body = run(sA.body, sB.body, true);
   // Position of each running-text token in its stream.
   const posA = new Int32Array(tokensA.length).fill(-1);
   const posB = new Int32Array(tokensB.length).fill(-1);
@@ -470,12 +473,36 @@ function pairFloats(A: DocModel, B: DocModel, tokensA: Token[], tokensB: Token[]
     }
     return pairs;
   }
+  /**
+   * Captions of a series ("… for Run 1", "… for Run 2") can score almost the
+   * same for each other's figures; then the order in the document decides. Only
+   * exchanges the partners of two pairs, so it never creates or drops a pair.
+   */
+  function uncross(pairs: [number, number][], fixed: number): [number, number][] {
+    const scores = new Map(cands.map((c) => [`${c.a}:${c.b}`, c.score]));
+    const score = (a: number, b: number) => scores.get(`${a}:${b}`) ?? 0;
+    const free = pairs.slice(fixed).filter(([a]) => A.objects[a].kind === 'figure').sort((x, y) => x[0] - y[0]);
+    // Every exchange removes a crossing of its two pairs; the limit only guards against cycles.
+    for (let pass = 0, again = true; again && pass < 20; pass++) {
+      again = false;
+      for (let i = 0; i < free.length; i++) for (let j = i + 1; j < free.length; j++) {
+        const [p, q] = [free[i], free[j]];
+        if (p[1] < q[1]) continue;
+        const [x, y] = [score(p[0], q[1]), score(q[0], p[1])];
+        if (Math.min(x, y) < 0.4 || x + y < score(...p) + score(...q) - 0.05) continue;
+        [p[1], q[1]] = [q[1], p[1]];
+        again = true;
+      }
+    }
+    return pairs;
+  }
   const initial = select([]);
   const hasConflict = (id: number, other: number, from: typeof hashesA, to: typeof hashesB) =>
     [...from.result.get(id) ?? []].some(h => from.owners.get(h)?.size === 1 && to.owners.get(h)?.size === 1 && !to.result.get(other)?.has(h));
   const contextualFigures = repeatedFigurePairs(A, B, rootsA, rootsB, tokensA, tokensB, aToB, initial)
     .filter(([a, b]) => fa.has(a) && fb.has(b) && !hasConflict(a, b, hashesA, hashesB) && !hasConflict(b, a, hashesB, hashesA));
-  const out = contextualFigures.length ? select(contextualFigures) : initial;
+  // The surrounding prose goes before the order: whole sections can change places.
+  const out = uncross(contextualFigures.length ? select(contextualFigures) : initial, contextualFigures.length);
   // Appending the next pair also visits it, following continuations of any length.
   for (const [a, b] of out) {
     const x = nextA.get(a);

@@ -396,6 +396,11 @@ describe('tables and numbered equations', () => {
     expect(pairs).toContainEqual(['table 1', 'table 1', false]);
     expect(pairs).toHaveLength(4);
   });
+
+  it('does not take a year at the end of a line for an equation number', async () => {
+    const d = await extract(await makeStructurePdf([{ formula: 'Garden Letters 8', number: 2014 }, { formula: 'p = m v', number: 2 }], [header, ['North', '12', '0.8']]));
+    expect(d.objects.filter((o) => o.kind === 'equation').map((o) => o.number)).toEqual(['2']);
+  });
 });
 
 // Numbered body text with a citation list and footnotes, then a table set sideways on a portrait page.

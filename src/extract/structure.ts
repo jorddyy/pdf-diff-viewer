@@ -11,7 +11,8 @@ export interface OutlineEntry {
 }
 
 const CAPTION_RE = /^(Figure|Fig\.|Table)\s+((?:[A-Z]\.?)?\d+(?:\.\d+)?)\s*([:.])/;
-const EQNUM_RE = /^\(((?:[A-Z]\.)?\d+[a-z]?)\)[.,]?$/;
+// Not a year: "JHEP 08 (2014)" can end a line of the bibliography.
+const EQNUM_RE = /^\((?!(?:19|20)\d\d\))((?:[A-Z]\.)?\d+[a-z]?)\)[.,]?$/;
 const SECNUM_RE = /^(?:[A-Z]|\d+)(?:\.\d+)*\.?$/;
 
 /** Page headers, footers and page numbers: repeated text at the same height near the page edge. */
@@ -63,14 +64,28 @@ export function markFootnotes(doc: DocModel): void {
 export function markToc(doc: DocModel): void {
   const leader = /(\.\s?){5,}/;
   const sectionStart = /^([A-Z]|\d+)(?:\.\d+)*\.?\s/;
+  const unnumbered = /^(References|Bibliography|Acknowledge?ments|Appendi(x|ces))\b/;
   const pageNumber = /\s\d+$/;
   const byPage = groupByPage(doc);
+  // Right edge of the destination page numbers on the preceding contents page.
+  let previousEdge: number | null = null;
   for (const lines of byPage) {
     const dotted = lines.filter((l) => l.kind === 'body' && leader.test(l.text));
     for (const l of dotted) l.kind = 'toc';
-    if (dotted.length < 5) continue;
+    if (dotted.length < 5) {
+      // The last page of the list may hold only a few entries, without leaders.
+      for (const l of previousEdge === null ? [] : lines) {
+        if (l.kind === 'header' || l.kind === 'footer' || l.kind === 'toc') continue;
+        const entry = l.kind === 'body' && l.num === null && pageNumber.test(l.text) && Math.abs(l.box[2] - previousEdge!) <= 3;
+        if (!entry || !(sectionStart.test(l.text) || unnumbered.test(l.text))) break;
+        l.kind = 'toc';
+      }
+      previousEdge = null;
+      continue;
+    }
     const edges = dotted.filter((l) => pageNumber.test(l.text)).map((l) => l.box[2]).sort((a, b) => a - b);
     const rightEdge = edges[Math.floor(edges.length / 2)];
+    previousEdge = rightEdge ?? null;
 
     for (const l of lines) {
       if (l.kind !== 'body' || l.num !== null || !pageNumber.test(l.text)) continue;

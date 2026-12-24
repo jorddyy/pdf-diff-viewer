@@ -31,6 +31,46 @@ export function diffSeq(a: ArrayLike<number>, b: ArrayLike<number>): Op[] {
   return ops;
 }
 
+/**
+ * Drop coincidences: up to three words in a row that agree in the middle of
+ * rewritten text ("of the") are not kept text. They break up the highlights and
+ * hide moved blocks, which are searched in uninterrupted deletions and
+ * insertions. A run goes when each side has at least four times as many
+ * changed tokens. `removable` limits this to some positions of `a`.
+ */
+export function dropCoincidences(ops: Op[], removable: (a: number) => boolean = () => true): Op[] {
+  let current = ops;
+  // Removing one run lengthens the change around its neighbours.
+  for (let pass = 0; pass < 6; pass++) {
+    const changedBeside = (k: number, step: -1 | 1) => {
+      let n = 0;
+      for (let i = k + step; current[i] && current[i].type !== 'equal'; i += step) n += current[i].a1 - current[i].a0 + current[i].b1 - current[i].b0;
+      return n;
+    };
+    const coincidence = current.map((op, k) => {
+      const n = op.a1 - op.a0;
+      return op.type === 'equal' && n <= 3 && removable(op.a0) && Math.min(changedBeside(k, -1), changedBeside(k, 1)) >= 4 * n;
+    });
+    if (!coincidence.includes(true)) break;
+    const next: Op[] = [];
+    for (let i = 0; i < current.length; ) {
+      const first = current[i];
+      if (first.type === 'equal' && !coincidence[i]) {
+        next.push(first);
+        i++;
+        continue;
+      }
+      // One deletion and one insertion for the whole stretch.
+      let last = first;
+      while (i < current.length && (current[i].type !== 'equal' || coincidence[i])) last = current[i++];
+      push(next, 'delete', first.a0, last.a1, first.b0, first.b0);
+      push(next, 'insert', last.a1, last.a1, first.b0, last.b1);
+    }
+    current = next;
+  }
+  return current;
+}
+
 function push(ops: Op[], type: OpType, a0: number, a1: number, b0: number, b1: number) {
   if (a1 === a0 && b1 === b0) return;
   const last = ops[ops.length - 1];

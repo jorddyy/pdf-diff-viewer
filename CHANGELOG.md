@@ -7,6 +7,20 @@ The running version is shown next to the title in the app (hover for the commit)
 
 ## [Unreleased]
 
+## [0.6.1] - 2026-12-24
+
+### Fixed
+- Figures with (almost) the same caption keep their order. When all plots were
+  drawn again, neighbours in such a series could be paired crosswise.
+- Words that agree by chance inside rewritten paragraphs no longer count as
+  unchanged. Highlights of rewritten text are less scattered, and more moved
+  text is recognised as moved.
+- References to a panel ("Fig. 53(d)"), to subsections and to ranges broken
+  across lines are listed under Renumbering, not under Numbers.
+- A last contents page with only a few entries is recognised as contents.
+- A year at the end of a line in the bibliography, such as "(2014)", is no
+  longer taken for an equation number.
+
 ## [0.6.0] - 2026-12-01
 
 ### Fixed

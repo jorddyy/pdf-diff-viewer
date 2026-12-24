@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { diffSeq, type Op } from '../src/align/diff';
+import { diffSeq, dropCoincidences, type Op } from '../src/align/diff';
 
 /** Rebuild b from a and the edit script, and check the script covers both sequences. */
 function apply(a: number[], b: number[], ops: Op[]): number[] {
@@ -69,5 +69,37 @@ describe('diffSeq', () => {
     const ops = diffSeq(a, b);
     expect(apply(a, b, ops)).toEqual(b);
     expect(equalCount(ops)).toBe(120);
+  });
+});
+
+describe('dropCoincidences', () => {
+  const run = (from: number, n: number) => Array.from({ length: n }, (_, i) => from + i);
+  // Two shared words (1, 2) between long rewritten stretches; 500–509 is unchanged text.
+  const a = [...run(500, 10), ...run(100, 9), 1, 2, ...run(120, 9), ...run(510, 10)];
+  const b = [...run(500, 10), ...run(200, 9), 1, 2, ...run(220, 9), ...run(510, 10)];
+
+  it('joins a rewritten stretch over words that agree by chance', () => {
+    const ops = dropCoincidences(diffSeq(a, b));
+    expect(ops.map((o) => o.type)).toEqual(['equal', 'delete', 'insert', 'equal']);
+    expect(apply(a, b, ops)).toEqual(b);
+  });
+
+  it('keeps short unchanged text between small edits', () => {
+    const x = [1, 2, 3, 4, 5, 6, 7];
+    const y = [1, 9, 3, 4, 5, 8, 7];
+    expect(dropCoincidences(diffSeq(x, y))).toEqual(diffSeq(x, y));
+  });
+
+  it('only removes runs it is allowed to', () => {
+    expect(dropCoincidences(diffSeq(a, b), () => false)).toEqual(diffSeq(a, b));
+  });
+
+  it('keeps the edit script valid on random rewrites', () => {
+    const r = rng(7);
+    for (let trial = 0; trial < 200; trial++) {
+      const x = Array.from({ length: 80 }, () => Math.floor(r() * 25));
+      const y = Array.from({ length: 80 }, (_, i) => (r() < 0.4 ? x[i] : Math.floor(r() * 25)));
+      expect(apply(x, y, dropCoincidences(diffSeq(x, y)))).toEqual(y);
+    }
   });
 });

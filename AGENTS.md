@@ -97,8 +97,8 @@ scripts and tests (`scripts/node-pdf.ts` provides pdf.js legacy build + zlib).
 | Structure | `src/extract/structure.ts` | headers/footers, TOC, footnotes (`markFootnotes`: small unnumbered lines at the page bottom from the first footnote mark), captions, figures (graphics under/over captions), tables (rules; a long table without inner rules is bridged when every line between has columns), numbered equations, sections from the PDF outline |
 | Document | `src/extract/document.ts` | orchestrates the above into `DocModel` (`src/extract/types.ts`). Sideways pages are analysed in their turned frame and `turnBack` maps every box back to the page as displayed. Text in fonts that only plots on the page use is dropped within 60 pt of a graphic (hidden tick labels of cropped panels) |
 | Tokens | `src/align/tokens.ts` | reading-order words, hyphenation undone, decorative leader dots before a TOC destination skipped, thin-space digit groups merged (`497 052` = `497052`) |
-| Diff | `src/align/diff.ts` | unique 4-shingle anchors (LIS) + exact LCS in gaps (≤ `MAX_CELLS`), recursive unique-token anchors for big gaps |
-| Changes | `src/align/align.ts` | Running text, footnotes and floats (captions, table contents) are separate streams: floats are paired by content (`pairFloats`) and aligned pair by pair, so LaTeX float placement never shows as a move. Moved blocks (running text only) are merged (`mergeMoves`), refined and grown over identical words at their edges, carrying `move` info for the list. Differences only in glyph composition (`̸=`/`≠`) or in spacing next to a math accent are not changes; other spacing edits (`Run2` → `Run 2`) are. Grouping (bridges ≤ 3 equal tokens), classes `text`/`numeric`/`equation`/`renumber`/`toc` (`equation` = text edits inside a display equation; pure number changes there stay `numeric`), snippets for the list |
+| Diff | `src/align/diff.ts` | unique 4-shingle anchors (LIS) + exact LCS in gaps (≤ `MAX_CELLS`), recursive unique-token anchors for big gaps. `dropCoincidences` then removes runs of ≤ 3 equal tokens with ≥ 4× as many changed tokens on each side; `align.ts` applies it to body lines only (formulas and headings are paired through such short runs) |
+| Changes | `src/align/align.ts` | Running text, footnotes and floats (captions, table contents) are separate streams: floats are paired by content (`pairFloats`) and aligned pair by pair, so LaTeX float placement never shows as a move. `uncross` restores the order of figures whose captions score within 0.05 of each other. Moved blocks (running text only) are merged (`mergeMoves`), refined and grown over identical words at their edges, carrying `move` info for the list. Differences only in glyph composition (`̸=`/`≠`) or in spacing next to a math accent are not changes; other spacing edits (`Run2` → `Run 2`) are. Grouping (bridges ≤ 3 equal tokens), classes `text`/`numeric`/`equation`/`renumber`/`toc` (`equation` = text edits inside a display equation; pure number changes there stay `numeric`), snippets for the list |
 | Objects | `src/align/objects.ts` | figure/table/equation matching: caption-token votes (an extended caption still counts with ≥ 5 shared words and ≥ 35 % of the shorter caption), then fingerprints, then a similar-wording pass (Dice ≥ 0.4, order kept), then same number **only if** `unrelated()` is false, then same-page position; section matching. `matchObjects(A, B, al, overrides)` takes the user's `PairOverride`s (kind + number, per `oldHash:newHash`, stored in the workspace): forced pairs, or "no counterpart"; edited through `ui/PairDialog.tsx` ("Wrong pair?" / "Pair with…" on the selected figure or renumbering entry). They change figure comparison and renumbering, not the caption text diff, which comes from `pairFloats` |
 | Figures | `src/figures/compare.ts` | render once per page, crop panels, register (`register()`: global shift plus a small global scale 0.9–1.1, only when it clearly lowers the cost; a scaled match gets a 2 % noise allowance and a 2 px edge tolerance), colour ink-difference ratio > `CHANGED_THRESHOLD` = changed (`panelDiff`; luminance alone missed contours moving between translucent fills). `comparePanels` renders at 240 px and gives panels that differ a little a second look at 480 px (`FINE_THRESHOLD`): moved points, rescaled colour bars and legend edits are below 1% at 240 px. Panels are compared at a fixed width, so `resized()` in `objects.ts` separately reports a panel placed at another size (a 2 × 2 grid made one column), also when its bytes are identical. Results are cached per PDF pair in IndexedDB (`getFigureResults` in `src/pdf/cache.ts`), keyed by `figureKey()` in `app.tsx` (pages, regions, byte-identical panels); failures are not cached |
 | Comments | `src/comments/` | `parse.ts` (Markdown → items + refs + snippets), `assign.ts` (round → version), `resolve.ts` (ref → location + status in target), `export.ts` (annotated Markdown) |
@@ -212,7 +212,14 @@ Key decisions (and why):
   clear mutual visual match at thumbnail resolution (up to 64 combinations).
   Unresolved alternatives appear separately in the dialog and highlights.
 - On a contents page, aligned destination page numbers also identify entries
-  without dot leaders, including the final line of a wrapped entry.
+  without dot leaders, including the final line of a wrapped entry. A following
+  page with fewer than five leaders continues the list only from its top, for
+  lines in the same page-number column that start like an entry.
+- **Order is only a tie-breaker for figures.** Two stronger versions were tried
+  and dropped: a bonus for order-preserving pairs, and extending certain pairs
+  to their neighbours. Both looked perfect on figures with known fingerprints
+  but paired removed figures and overrode better captions in reorganised notes.
+  Test pairing changes on heavily rewritten notes and check the pairs by caption.
 - **Same number is weak evidence.** Figures, tables and equations of two
   versions often keep a number while the content changed or moved
   (`unrelated()` in `objects.ts`): figures/tables need caption similarity ≥ 0.3,
@@ -254,16 +261,20 @@ Key decisions (and why):
   and writes `dist/version.json`; the running app compares itself with it and
   offers a reload.
 - User-visible changes go into `CHANGELOG.md` under "Unreleased" as you work (the 0.2.0 section was written at its first release).
-  CI publishes one release for each first-parent commit added by a successful
-  push to `main`. A package version bump uses `vX.Y.Z` and takes its notes
-  from the matching changelog section. Other commits use `main-<full SHA>`
-  and take their notes from the commit message. To publish a new numbered
-  version, bump the package version and move the Unreleased entries into the
-  corresponding changelog section in the same commit. To recover a missed
-  release range, run CI and GitHub Pages on `main` with `release_base` set to
-  the full SHA immediately before the first missing release. GitHub may
-  require a maintainer to push the release tag first if the target commit
-  has different workflow files from the current default branch.
+- **Every commit that changes the app gets a new version**: a patch (0.6.1)
+  for fixes, a minor (0.7.0) for new features. In the same commit, bump
+  `package.json` and `package-lock.json` (`npm version X.Y.Z --no-git-tag-version`)
+  and move the Unreleased entries into a dated changelog section. Commits that
+  only touch tests, docs or CI keep the version.
+- After a successful push to `main`, CI deploys the site and publishes a
+  `vX.Y.Z` release for each new first-parent commit that changes the package
+  version, with the matching changelog section as notes
+  (`scripts/release-main.sh`). Other commits are deployed without a release;
+  the app offers the reload for them too, because it compares commits.
+- To recover a missed release range, run CI and GitHub Pages on `main` with
+  `release_base` set to the full SHA immediately before the first missing
+  release. GitHub may require a maintainer to push the release tag first if the
+  target commit has different workflow files from the current default branch.
 
 ## Conventions
 

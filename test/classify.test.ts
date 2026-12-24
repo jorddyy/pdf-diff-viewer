@@ -10,6 +10,7 @@ describe('classifyPair', () => {
     expect(c('0.04)', '0.05)', '±')).toBe('numeric');
     expect(c('(12', '(15', '=')).toBe('numeric');
     expect(c('4.2%.', '4.7%.', 'is')).toBe('numeric');
+    expect(c('53(4)', '55(4)', 'is')).toBe('numeric');
     expect(c('1234', '1250', 'yield')).toBe('numeric');
     expect(c('5-10', '5-12', 'between')).toBe('numeric');
   });
@@ -25,6 +26,11 @@ describe('classifyPair', () => {
     expect(c('8]', '10]', '[7,')).toBe('renumber');
     expect(c('13', '15', 'and', '12', 'Figs.')).toBe('renumber');
     expect(c('13', '15', '12,', 'Tables')).toBe('renumber');
+    expect(c('53(d),', '55(d),', 'Fig.')).toBe('renumber');
+    expect(c('3.7', '3.6', 'subsection')).toBe('renumber');
+    // A range broken across lines.
+    expect(c('31-', '33-', 'Tables')).toBe('renumber');
+    expect(c('32', '34', '31-', 'Tables')).toBe('renumber');
     expect(classifyPair('0.7', '0.9', ['explanation'], true)).toBe('renumber');
   });
 
