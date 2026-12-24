@@ -13,7 +13,7 @@ import { ExportDialog, type ExportOptions } from './ui/ExportDialog';
 import { buildSideBySide } from './export/sideBySide';
 import { buildAnnotated, textChangeSpecs, type AnnotationSpec } from './export/annotated';
 import type { SummaryItem } from './export/types';
-import { CompareModal, type CompareRequest } from './ui/CompareModal';
+import { CompareModal, type CompareRequest, type CompareSteps } from './ui/CompareModal';
 import { figurePanels, matchObjects, resolvePanelMatches, resized, type FigureStatus, type ObjectMatch, type PartMatch } from './align/objects';
 import { CHANGED_THRESHOLD, COMPARE_VERSION, comparePanelRegions, visuallyPairPanels } from './figures/compare';
 import { addFigureMarks, panelStates, sideMarks, type PanelState, type Side } from './ui/marks';
@@ -30,6 +30,8 @@ import { CommentsPanel, type History } from './ui/CommentsPanel';
 import type { Mark } from './ui/marks';
 import { captionsOfNewFigures } from './align/captions';
 import { differingParts } from './ui/shortNames';
+import { fold, searchTexts } from './ui/search';
+import { SIDEBAR, Splitter } from './ui/Splitter';
 import { clearWorkspaces, deleteWorkspace, getFile, listWorkspaces, putFile, saveWorkspace, workspaceTitle, type Workspace } from './pdf/workspaces';
 
 export interface Version {
@@ -95,6 +97,11 @@ export function App() {
   const [zoom, setZoom] = useState<number | null>(null); // null: fit page width
   const [fitScale, setFitScale] = useState(1);
   const panesRef = useRef<HTMLElement>(null);
+  const workRef = useRef<HTMLElement>(null);
+  const [sidebar, setSidebar] = useState(() => Number(storageGet('pdfdiff.sidebar')) || SIDEBAR.initial);
+  const resizing = useRef(false);
+  const measurePanes = useRef(() => {});
+  const [query, setQuery] = useState('');
   const [sync, setSync] = useState(true);
   const [dragging, setDragging] = useState(false);
   const [tab, setTab] = useState<'changes' | 'contents' | 'comments'>('changes');
@@ -143,9 +150,11 @@ export function App() {
     const el = panesRef.current;
     if (!el) return;
     const measure = () => {
+      if (resizing.current) return;
       const cols = [...el.querySelectorAll<HTMLElement>('.pane')];
       if (cols.length) setPaneWidth(Math.min(...cols.map((c) => c.clientWidth)));
     };
+    measurePanes.current = measure;
     measure();
     const ro = new ResizeObserver(measure);
     ro.observe(el);
@@ -260,6 +269,7 @@ export function App() {
     objCache.current.clear();
     secCache.current.clear();
     setSelected(null);
+    setQuery('');
     setCompare(null);
     setUndo(null);
     setRepairId(null);
@@ -617,7 +627,7 @@ export function App() {
       out.push({
         key: `f${m.id}`,
         type: 'figure',
-        fig: { matchId: m.id, title, status, detail, aPage: oa?.page ?? null, bPage: ob?.page ?? null, uncertain, caption: status === 'added' || status === 'removed' ? captionText((ob ?? oa)!) : undefined },
+        fig: { matchId: m.id, title, status, detail, aPage: oa?.page ?? null, bPage: ob?.page ?? null, uncertain, captions: [oa, ob].flatMap((o) => (o && captionText(o)) || []), caption: status === 'added' || status === 'removed' ? captionText((ob ?? oa)!) : undefined },
         pos,
         section: ob ? secName(db, ob.lines[0] ?? -1) : oa ? secName(da, oa.lines[0] ?? -1) : '',
       });
@@ -641,6 +651,13 @@ export function App() {
     }
     return out.sort((x, y) => x.pos - y.pos);
   }, [al, figs, objMatches, newCaptions, statusOf, figStatus, figError, anchors]);
+
+  /** The entries that fit the search box (all without a search). */
+  const texts = useMemo(() => (query.trim() && al && A?.doc && B?.doc ? searchTexts(entries, A.doc, B.doc, al) : null), [entries, !query.trim()]);
+  const found = useMemo(() => {
+    const q = fold(query).trim();
+    return texts && q ? entries.filter((e) => texts.get(e.key)?.includes(q)) : entries;
+  }, [entries, texts, query]);
 
   // ---- Review comments ----
   const parsed = useMemo(() => (commentText.trim() ? parseComments(commentText) : null), [commentText]);
@@ -863,6 +880,7 @@ export function App() {
         ? m.parts
         : Array.from({ length: Math.max(panelsA.length, panelsB.length) }, (_, i) => ({ a: i < panelsA.length ? i : null, b: i < panelsB.length ? i : null, sameHash: false }));
       setCompare({
+        matchId,
         title: (oa && ob && oa.number !== ob.number ? `Figure ${oa.number} → ${ob.number}` : `Figure ${(ob ?? oa)?.number ?? ''}`).trim() + (m.alternatives ? ' · uncertain match' : ''),
         aLabel: A.label,
         bLabel: B.label,
@@ -966,12 +984,14 @@ export function App() {
       // The caption of an added or removed figure has no entry of its own.
       const figure = mark.startsWith('t') ? newCaptions.get(+mark.slice(1)) : undefined;
       const key = figure === undefined ? mark : `f${figure}`;
+      // An entry that the search leaves out would not be there to show.
+      if (!key.startsWith('c') && !found.some((e) => e.key === key)) setQuery('');
       select(key);
       setTab(key.startsWith('c') ? 'comments' : 'changes');
       setReveal((r) => ({ key, n: (r?.n ?? 0) + 1 }));
       if (mark.startsWith('f')) openCompare(+mark.slice(1));
     },
-    [select, openCompare, newCaptions],
+    [select, openCompare, newCaptions, found],
   );
 
   // Synchronised scrolling: only the pane the user is actually scrolling leads.
@@ -1017,6 +1037,33 @@ export function App() {
     if (range) followRef.current?.({ top: range.top.page * 1e4 + range.top.y, bottom: range.bottom.page * 1e4 + range.bottom.y });
   };
 
+  /** Select the next or previous entry of the list. */
+  const step = (dir: 1 | -1) => {
+    const list = found.filter((x) => filters[entryCategory(x)]);
+    if (!list.length) return;
+    const idx = selected === null ? -1 : list.findIndex((x) => x.key === selected);
+    select(list[Math.max(0, Math.min(list.length - 1, idx + dir))].key);
+  };
+
+  // Previous and next in the figure window, in the order of the list.
+  const compareSteps = useMemo<CompareSteps | null>(() => {
+    if (!compare) return null;
+    const ids = (list: Entry[]) => list.flatMap((e) => (e.type === 'figure' && e.fig.status !== 'pending' ? [e.fig.matchId] : []));
+    // Opened from a page, the figure may not be among the search results.
+    const some = ids(found);
+    const all = some.includes(compare.matchId) ? some : ids(entries);
+    const i = all.indexOf(compare.matchId);
+    if (i < 0) return null;
+    const go = (id: number | undefined) =>
+      id === undefined
+        ? null
+        : () => {
+            select(`f${id}`);
+            openCompare(id);
+          };
+    return { at: i + 1, of: all.length, previous: go(all[i - 1]), next: go(all[i + 1]) };
+  }, [compare, found, entries, select, openCompare]);
+
   // Keyboard: j/n next change, k/p previous, Esc clears the selection.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -1035,17 +1082,18 @@ export function App() {
         setSelected(null);
         return;
       }
-      const list = entries.filter((x) => filters[entryCategory(x)]);
-      if (!list.length) return;
-      const idx = selected === null ? -1 : list.findIndex((x) => x.key === selected);
-      if (e.key === 'j' || e.key === 'n') select(list[Math.min(list.length - 1, idx + 1)].key);
-      else if (e.key === 'k' || e.key === 'p') select(list[Math.max(0, idx - 1)].key);
+      if (e.key === '/') {
+        setTab('changes');
+        // After the tab is shown.
+        setTimeout(() => document.querySelector<HTMLInputElement>('.search input')?.select());
+      } else if (e.key === 'j' || e.key === 'n') step(1);
+      else if (e.key === 'k' || e.key === 'p') step(-1);
       else return;
       e.preventDefault();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [al, entries, filters, selected, select, compare]);
+  }, [al, found, filters, selected, select, compare]);
 
   const onDrop = (e: DragEvent) => {
     e.preventDefault();
@@ -1294,7 +1342,7 @@ export function App() {
           <Guide />
         </main>
       ) : (
-        <main class="work">
+        <main class="work" ref={workRef} style={{ '--side': `${sidebar}px` }}>
           <aside class="side">
             <div class="tabs" role="tablist">
               <button role="tab" aria-selected={tab === 'changes'} class={tab === 'changes' ? 'on' : ''} onClick={() => setTab('changes')}>
@@ -1368,7 +1416,10 @@ export function App() {
             ) : A && B ? (
               al ? (
                 <ChangeList
-                  entries={entries}
+                  entries={found}
+                  query={query}
+                  onQuery={setQuery}
+                  onStep={step}
                   filters={filters}
                   setFilters={setFilters}
                   selected={selected}
@@ -1386,6 +1437,19 @@ export function App() {
             ) : (
               <p class="empty">Add another version to compare.</p>
             )}
+            <Splitter
+              grid={workRef}
+              width={sidebar}
+              onDragging={(on) => {
+                resizing.current = on;
+                if (!on) measurePanes.current();
+              }}
+              onWidth={(w) => {
+                setSidebar(w);
+                workRef.current?.style.setProperty('--side', `${w}px`);
+                storageSet('pdfdiff.sidebar', String(w));
+              }}
+            />
           </aside>
           <section class="panes" ref={panesRef}>
             {[A, B].map((v, i) =>
@@ -1425,7 +1489,7 @@ export function App() {
         </main>
       )}
       {dragging && <div class="dropmask">Drop PDFs to add them</div>}
-      {compare && <CompareModal req={compare} onClose={() => setCompare(null)} />}
+      {compare && <CompareModal req={compare} steps={compareSteps} onClose={() => setCompare(null)} />}
       {repairReq && <PairDialog req={repairReq} onApply={applyPairing} onClose={() => setRepairId(null)} />}
       {helpOpen && <HelpDialog onClose={() => setHelpOpen(false)} />}
       {exportOpen && A && B && (

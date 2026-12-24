@@ -72,6 +72,12 @@ header explains the viewer while you compare.
   through the changes. Scrolling is synchronised between the two versions,
   and the list on the left scrolls along, marking the entries that are on
   screen.
+- The search box above the list finds changes by their old or new text, and
+  figures by their caption in either version (`/` goes there, Enter steps
+  through the results, `Esc` clears it).
+- The Compare window steps through all listed figures with its arrow buttons or
+  `j` and `k`.
+- Drag the edge of the sidebar to resize it; a double click resets it.
 - The page box in each pane header shows the current page; type a number and
   Enter to go there (`g` jumps to the box).
 - Moved text (a paragraph that now sits elsewhere) is underlined in purple and

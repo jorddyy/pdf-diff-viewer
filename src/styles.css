@@ -389,7 +389,7 @@ kbd {
   flex: 1;
   min-height: 0;
   display: grid;
-  grid-template-columns: minmax(260px, 340px) 1fr;
+  grid-template-columns: max(240px, min(var(--side, 340px), 60%)) minmax(0, 1fr);
 }
 
 .side {
@@ -398,6 +398,35 @@ kbd {
   min-height: 0;
   display: flex;
   flex-direction: column;
+}
+
+.side {
+  position: relative;
+  min-width: 0;
+}
+
+/* The edge of the sidebar: a wide target around a thin line. */
+.splitter {
+  position: absolute;
+  z-index: 3;
+  inset: 0 -5px 0 auto;
+  width: 9px;
+  cursor: col-resize;
+  touch-action: none;
+  outline: none;
+}
+
+.splitter::after {
+  content: '';
+  position: absolute;
+  inset: 0 3px;
+  background: transparent;
+}
+
+.splitter:hover::after,
+.splitter:active::after,
+.splitter:focus-visible::after {
+  background: var(--accent);
 }
 
 .panes {
@@ -628,6 +657,32 @@ kbd {
   height: 100%;
 }
 
+.search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 8px 0;
+}
+
+.search input {
+  flex: 1;
+  min-width: 0;
+  font: inherit;
+  color: inherit;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 3px 8px;
+}
+
+.search .small {
+  white-space: nowrap;
+}
+
+::highlight(found) {
+  text-decoration: underline 2px var(--accent);
+}
+
 .filters {
   display: flex;
   flex-wrap: wrap;
@@ -832,6 +887,9 @@ kbd {
     grid-template-columns: 1fr;
     grid-template-rows: 35% 1fr;
   }
+  .splitter {
+    display: none;
+  }
   .side {
     border-right: 0;
     border-bottom: 1px solid var(--line);
@@ -943,6 +1001,33 @@ kbd {
 .modal-head .btn.icon {
   margin-left: auto;
 }
+
+/* The figure window keeps its place and width, so its buttons stay put while stepping. */
+.modal-back.top {
+  align-items: flex-start;
+}
+
+.modal.compare {
+  width: 100%;
+}
+
+.steps {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+}
+
+.modal-head .steps .btn.icon,
+.modal-head .steps + .close {
+  margin-left: 0;
+}
+
+.steps .small {
+  min-width: 5em;
+  text-align: center;
+}
+
 
 .modes {
   display: flex;

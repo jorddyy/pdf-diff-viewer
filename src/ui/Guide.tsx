@@ -43,7 +43,7 @@ export function Guide() {
             <b>Add the PDFs.</b> Drop two or more versions on the page. With more than two, choose the pair to compare at the top.
           </li>
           <li>
-            <b>Go through the list.</b> Click a change to see it in both versions, or press <kbd>j</kbd> and <kbd>k</kbd> to step through them. Click a highlight on a page to find it in the list.
+            <b>Go through the list.</b> Click a change to see it in both versions, or press <kbd>j</kbd> and <kbd>k</kbd> to step through them. Click a highlight on a page to find it in the list. The search box finds changes and figures by their words.
           </li>
           <li>
             <b>Look at the figures.</b> <b>Compare</b> puts both plots next to each other, on top of each other, or shows only what differs.
@@ -90,7 +90,13 @@ export function Guide() {
             <dt>
               <kbd>j</kbd> <kbd>k</kbd>
             </dt>
-            <dd>next and previous change</dd>
+            <dd>next and previous change, or figure while comparing</dd>
+          </div>
+          <div>
+            <dt>
+              <kbd>/</kbd>
+            </dt>
+            <dd>search the changes</dd>
           </div>
           <div>
             <dt>

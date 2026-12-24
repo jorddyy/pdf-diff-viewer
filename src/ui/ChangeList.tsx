@@ -1,7 +1,8 @@
-import { useEffect, useRef } from 'preact/hooks';
+import { useEffect, useRef, useState } from 'preact/hooks';
 import type { Change, Segment } from '../align/align';
 import type { FigureStatus, PairOverride } from '../align/objects';
 import { markClass } from './marks';
+import { fold, markFound } from './search';
 
 export interface Filters {
   text: boolean;
@@ -37,6 +38,8 @@ export interface FigureInfo {
   bPage: number | null;
   /** Added and removed figures: the caption, which is not listed separately. */
   caption?: string;
+  /** Captions in both versions, for the search. */
+  captions?: string[];
   /** The pair is uncertain: `keep` confirms it, the others fit about as well (best first). */
   uncertain?: { keep: PairOverride; others: PairOverride[] };
 }
@@ -120,8 +123,53 @@ function Uncertain({ info, onPair, onMore }: { info: NonNullable<FigureInfo['unc
 
 const pageRef = (p: number | null) => (p === null ? '—' : `p.${p + 1}`);
 
+/** Searches while typing; Enter and Shift+Enter step through what was found. */
+function SearchBox({ query, onQuery, onStep, found }: { query: string; onQuery: (q: string) => void; onStep: (dir: 1 | -1) => void; found: number }) {
+  const [text, setText] = useState(query);
+  const timer = useRef(0);
+  useEffect(() => setText(query), [query]);
+  useEffect(() => () => clearTimeout(timer.current), []);
+  const apply = (q: string, wait: number) => {
+    setText(q);
+    clearTimeout(timer.current);
+    if (wait) timer.current = window.setTimeout(() => onQuery(q), wait);
+    else onQuery(q);
+  };
+  return (
+    <div class="search">
+      <input
+        type="search"
+        placeholder="Search the changes"
+        aria-label="Search the changes"
+        title="Search in the changed text and the figure captions ( / )"
+        value={text}
+        onInput={(e) => apply(e.currentTarget.value, 150)}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') {
+            e.preventDefault();
+            // Not applied yet: apply first, the next Enter steps.
+            if (text !== query) apply(text, 0);
+            else onStep(e.shiftKey ? -1 : 1);
+          } else if (e.key === 'Escape') {
+            e.preventDefault();
+            e.stopPropagation();
+            apply('', 0);
+            e.currentTarget.blur();
+          }
+        }}
+      />
+      {query.trim() && <span class="small" role="status">{found} found</span>}
+    </div>
+  );
+}
+
 interface Props {
+  /** The changes that fit the search. */
   entries: Entry[];
+  query: string;
+  onQuery: (q: string) => void;
+  /** Select the next or previous visible entry. */
+  onStep: (dir: 1 | -1) => void;
   filters: Filters;
   setFilters: (f: Filters) => void;
   selected: string | null;
@@ -138,11 +186,14 @@ interface Props {
   note?: string;
 }
 
-export function ChangeList({ entries, filters, setFilters, selected, onSelect, reveal, follow, onCompare, onRepair, onPair, note }: Props) {
+export function ChangeList({ entries, query, onQuery, onStep, filters, setFilters, selected, onSelect, reveal, follow, onCompare, onRepair, onPair, note }: Props) {
   const listRef = useRef<HTMLDivElement>(null);
   const counts: Record<keyof Filters, number> = { text: 0, numeric: 0, equations: 0, moved: 0, figures: 0, renumber: 0, toc: 0 };
   for (const e of entries) counts[entryCategory(e)]++;
   const visible = entries.filter((e) => filters[entryCategory(e)]);
+
+  useEffect(() => markFound(listRef.current, query), [query, entries, filters, selected]);
+  useEffect(() => () => markFound(null, ''), []);
 
   useEffect(() => {
     if (selected === null) return;
@@ -174,6 +225,7 @@ export function ChangeList({ entries, filters, setFilters, selected, onSelect, r
   let lastSection = '\u0000';
   return (
     <div class="changes">
+      <SearchBox query={query} onQuery={onQuery} onStep={onStep} found={visible.length} />
       <div class="filters">
         {FILTER_LABELS.map(([key, label, title]) => (
           <button
@@ -189,7 +241,15 @@ export function ChangeList({ entries, filters, setFilters, selected, onSelect, r
       </div>
       {note && <div class="note">{note}</div>}
       <div class="change-list" ref={listRef}>
-        {!visible.length && <p class="empty">No changes in the selected categories.</p>}
+        {!visible.length && (
+          <p class="empty">
+            {!query.trim()
+              ? 'No changes in the selected categories.'
+              : entries.length
+                ? `Nothing found in the selected categories; ${entries.length} in the others.`
+                : 'Nothing found in the changes.'}
+          </p>
+        )}
         {visible.map((e) => {
           const head = e.section !== lastSection ? <div class="sec">{e.section || 'Front matter'}</div> : null;
           lastSection = e.section;
@@ -265,6 +325,7 @@ export function ChangeList({ entries, filters, setFilters, selected, onSelect, r
                       <mark class={e.fig.status === 'removed' ? 'del' : 'ins'}>{e.fig.caption}</mark>
                     </div>
                   )}
+                  {!e.fig.caption && query.trim() && e.fig.captions?.filter((c) => fold(c).includes(fold(query).trim())).slice(-1).map((c) => <div class="snip">{c}</div>)}
                   {e.fig.uncertain && <Uncertain info={e.fig.uncertain} onPair={selected === e.key ? onPair : undefined} onMore={() => onRepair?.(e.fig.matchId)} />}
                 </div>
               </>

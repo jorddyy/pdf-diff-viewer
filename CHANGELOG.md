@@ -7,6 +7,21 @@ The running version is shown next to the title in the app (hover for the commit)
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-24
+
+### Added
+- The sidebar can be made wider or narrower: drag its edge, or select the edge
+  and use the arrow keys. A double click resets it. The width is remembered.
+- A search box above the change list. It finds changes by their old or new
+  text and figures by their caption in either version. `/` goes to the box,
+  Enter and Shift+Enter step through the results, Esc clears it.
+- Previous and next buttons in the Compare window (also `k` and `j`), so all
+  figures can be checked without closing it. The chosen view stays.
+
+### Changed
+- The Compare window keeps its width and position, so its buttons stay in the
+  same place.
+
 ## [0.8.0] - 2026-12-24
 
 ### Added

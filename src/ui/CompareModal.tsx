@@ -21,6 +21,7 @@ export interface ComparePair {
 }
 
 export interface CompareRequest {
+  matchId: number;
   title: string;
   aLabel: string;
   bLabel: string;
@@ -76,7 +77,16 @@ function differ(): Differ {
   return Object.assign(run, { stop: () => workers.forEach((w) => w.terminate()) });
 }
 
-export function CompareModal({ req, onClose }: { req: CompareRequest; onClose: () => void }) {
+export interface CompareSteps {
+  /** Position in the list, from 1. */
+  at: number;
+  of: number;
+  /** Null at the ends of the list. */
+  previous: (() => void) | null;
+  next: (() => void) | null;
+}
+
+export function CompareModal({ req, steps, onClose }: { req: CompareRequest; steps: CompareSteps | null; onClose: () => void }) {
   const [mode, setMode] = useState<Mode>('side');
   const diffs = useMemo(differ, []);
   useEffect(() => () => diffs.stop(), [diffs]);
@@ -100,6 +110,11 @@ export function CompareModal({ req, onClose }: { req: CompareRequest; onClose: (
     };
   }, [req]);
   const [showSame, setShowSame] = useState(false);
+  // Another figure: from the top, but in the same view.
+  useEffect(() => {
+    setShowSame(false);
+    if (dialog.current) dialog.current.scrollTop = 0;
+  }, [req.matchId]);
   // Blink, difference and swipe need both versions of a panel.
   const comparable = req.pairs.some((p) => p.a && p.b);
   // Changed, new and removed panels first; unchanged panels only on request.
@@ -111,16 +126,19 @@ export function CompareModal({ req, onClose }: { req: CompareRequest; onClose: (
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      if (e.key === 'j' || e.key === 'n') steps?.next?.();
+      if (e.key === 'k' || e.key === 'p') steps?.previous?.();
       const i = ['1', '2', '3', '4'].indexOf(e.key);
       if (i >= 0 && comparable) setMode(MODES[i][0]);
     };
     window.addEventListener('keydown', onKey);
-    dialog.current?.focus();
     return () => window.removeEventListener('keydown', onKey);
-  }, [onClose, comparable]);
+  }, [onClose, comparable, steps]);
+  useEffect(() => dialog.current?.focus(), [req.matchId]);
   return (
-    <div class="modal-back" onClick={onClose}>
-      <div class="modal" role="dialog" aria-label={req.title} onClick={(e) => e.stopPropagation()}>
+    <div class="modal-back top" onClick={onClose}>
+      <div class="modal compare" role="dialog" aria-label={req.title} onClick={(e) => e.stopPropagation()}>
         <div class="modal-head">
           <strong>{req.title}</strong>
           {comparable && <div class="modes" role="tablist">
@@ -130,14 +148,27 @@ export function CompareModal({ req, onClose }: { req: CompareRequest; onClose: (
               </button>
             ))}
           </div>}
-          <button class="btn icon" title="Close (Esc)" onClick={onClose}>
+          {steps && steps.of > 1 && (
+            <div class="steps">
+              <button class="btn icon" title="Previous figure (k)" aria-label="Previous figure" disabled={!steps.previous} onClick={() => steps.previous?.()}>
+                ‹
+              </button>
+              <span class="small">
+                {steps.at} of {steps.of}
+              </span>
+              <button class="btn icon" title="Next figure (j)" aria-label="Next figure" disabled={!steps.next} onClick={() => steps.next?.()}>
+                ›
+              </button>
+            </div>
+          )}
+          <button class="btn icon close" title="Close (Esc)" onClick={onClose}>
             ×
           </button>
         </div>
         {/* Focused so that arrow keys and Page Down scroll the panels. */}
         <div class="modal-body" tabIndex={-1} ref={dialog}>
           {shown.map((p, i) => (
-            <PairView key={i} pair={p} panels={panels} diffs={diffs} mode={mode} aLabel={req.aLabel} bLabel={req.bLabel} />
+            <PairView key={`${req.matchId}:${i}`} pair={p} panels={panels} diffs={diffs} mode={mode} aLabel={req.aLabel} bLabel={req.bLabel} />
           ))}
           {same.length > 0 && !showSame && (
             <button class="btn" onClick={() => setShowSame(true)}>
