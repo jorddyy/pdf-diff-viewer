@@ -7,6 +7,16 @@ The running version is shown next to the title in the app (hover for the commit)
 
 ## [Unreleased]
 
+## [0.9.1] - 2026-12-24
+
+### Fixed
+- "Compare" right after a reload did nothing while the PDFs were still opening.
+  The figure now opens as soon as they are ready.
+- A tab, filter, zoom level or done tick chosen just before a reload could be
+  lost. Clicks are now saved at once.
+- Reloading again while a comparison was still opening could lose the scroll
+  position.
+
 ## [0.9.0] - 2026-12-24
 
 ### Added

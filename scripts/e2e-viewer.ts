@@ -100,15 +100,15 @@ const widest = Math.max(...pages[0]);
 const paneW = await page.$eval('.pane', (p) => p.clientWidth);
 check('landscape page fits the pane', widest <= paneW, `widest ${widest}px, pane ${paneW}px`);
 
-// Text selection on a page: drag across a line of text.
-const span = await page.evaluateHandle(() => {
+// Text selection on a page: drag across a line of text. The text layer follows a moment after the scrolling.
+const span = await page.waitForFunction(() => {
   const spans = [...document.querySelectorAll<HTMLElement>('.pane .textLayer span')].filter((s) => {
     const r = s.getBoundingClientRect();
     return r.width > 150 && r.top > 100 && r.bottom < window.innerHeight - 50;
   });
   return spans[0] ?? null;
-});
-const sb = await (span as any).boundingBox?.();
+}, { timeout: 10_000 }).catch(() => null);
+const sb = await (span as any)?.boundingBox?.();
 if (sb) {
   await page.mouse.move(sb.x + 2, sb.y + sb.height / 2);
   await page.mouse.down();

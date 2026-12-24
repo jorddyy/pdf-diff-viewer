@@ -144,6 +144,48 @@ try {
   await page.keyboard.press('Escape');
   await pause(300);
   check('the list shows the last figure', two.title.includes((await page.$eval('.chg.sel .lbl', (e) => e.textContent!)).match(/\d+/)![0]), await page.$eval('.chg.sel .lbl', (e) => e.textContent));
+
+  // A click just before a reload is kept.
+  await pause(1200);
+  await page.$$eval('.tabs button', (els) => (els[1] as HTMLElement).click());
+  await pause(100);
+  await page.reload({ waitUntil: 'load' });
+  await page.waitForSelector('.tabs .on');
+  const tab = await page.$eval('.tabs .on', (e) => e.textContent);
+  check('a tab chosen just before a reload is kept', tab === 'Contents', tab);
+
+  // A second reload while the first is still opening keeps the scroll position.
+  await page.waitForSelector('.col .page canvas');
+  await pause(800);
+  await page.$$eval('.pane', (ps) => (ps[1].scrollTop = 900));
+  await pause(1200);
+  const at = () => page.$$eval('.pane', (ps) => Math.round(ps[1].scrollTop));
+  const was = await at();
+  await page.reload({ waitUntil: 'load' });
+  await page.waitForSelector('.tabs .on');
+  await pause(100);
+  await page.reload({ waitUntil: 'load' });
+  await page.waitForSelector('.col .page canvas');
+  await pause(1200);
+  const now = await at();
+  check('two quick reloads keep the scroll position', was > 100 && Math.abs(now - was) < 30, `${was}px, then ${now}px`);
+
+  // Compare works from its first moment, also while the PDFs are still opening.
+  await page.$$eval('.tabs button', (els) => (els[0] as HTMLElement).click());
+  await pause(1200);
+  await page.evaluateOnNewDocument(() => {
+    new MutationObserver((_, observer) => {
+      const link = [...document.querySelectorAll<HTMLElement>('.chg.fig button.link')].find((b) => b.textContent === 'Compare');
+      if (!link) return;
+      observer.disconnect();
+      (window as any).early = !document.querySelector('.col .page');
+      link.click();
+    }).observe(document, { childList: true, subtree: true });
+  });
+  await page.reload({ waitUntil: 'load' });
+  await page.waitForFunction(() => 'early' in window);
+  const opened = await page.waitForSelector('.modal .pair-view img', { timeout: 15_000 }).then(() => true, () => false);
+  check('Compare opens the figure, also when clicked early', opened, (await page.evaluate(() => (window as any).early)) ? 'clicked before the pages were there' : 'the pages were there already');
 } catch (e) {
   await shot('failed').catch(() => {});
   check('ran to the end', false, (e as Error).message);

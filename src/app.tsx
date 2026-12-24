@@ -94,6 +94,8 @@ export function App() {
   const [filters, setFilters] = useState<Filters>(DEFAULT_FILTERS);
   const [selected, setSelected] = useState<string | null>(null);
   const [compare, setCompare] = useState<CompareRequest | null>(null);
+  /** A figure to compare as soon as both PDFs are open (just after a reload). */
+  const [waiting, setWaiting] = useState<number | null>(null);
   const [zoom, setZoom] = useState<number | null>(null); // null: fit page width
   const [fitScale, setFitScale] = useState(1);
   const panesRef = useRef<HTMLElement>(null);
@@ -271,6 +273,7 @@ export function App() {
     setSelected(null);
     setQuery('');
     setCompare(null);
+    setWaiting(null);
     setUndo(null);
     setRepairId(null);
     pendingScroll.current = null;
@@ -358,7 +361,8 @@ export function App() {
       zoom,
       sync,
       tab,
-      scroll: { a: ctlA.centerPos(), b: ctlB.centerPos() },
+      // Just restored: the panes are not there yet, so keep the saved position.
+      scroll: pendingScroll.current ?? { a: ctlA.centerPos(), b: ctlB.centerPos() },
       comments: commentText,
       roundOverride: [...roundOverride].map(([r, v]) => [r, v === null ? null : hashOf(v)]),
       done: [...done],
@@ -375,6 +379,9 @@ export function App() {
     clearTimeout(saveTimer.current);
     saveTimer.current = window.setTimeout(() => doSave.current(), 700);
   }, []);
+  // Clicks are saved at once: Firefox drops a save that starts while the page closes.
+  useEffect(() => void doSave.current(), [left, right, pairChosen, filters, zoom, sync, tab, roundOverride, done, pairOv]);
+  // Typing, scrolling and loading are saved after a pause.
   useEffect(scheduleSave, [versions.map((v) => `${v.hash}:${v.label}`).join(), left, right, pairChosen, filters, zoom, sync, tab, commentText, roundOverride, done, pairOv, wsMeta?.title]);
   useEffect(() => {
     const flush = () => doSave.current();
@@ -869,7 +876,12 @@ export function App() {
   const openCompare = useCallback(
     (matchId: number) => {
       const m = figs.find((x) => x.id === matchId);
-      if (!m || !A?.pdf || !B?.pdf || !A.doc || !B.doc) return;
+      if (!m || !A?.doc || !B?.doc) return;
+      if (!A.pdf || !B.pdf) {
+        setWaiting(matchId);
+        return;
+      }
+      setWaiting(null);
       const oa = m.a !== null ? A.doc.objects[m.a] : null;
       const ob = m.b !== null ? B.doc.objects[m.b] : null;
       const letters = 'abcdefghijklmnopqrstuvwxyz';
@@ -900,6 +912,12 @@ export function App() {
     },
     [figs, A, B, figStatus],
   );
+
+  useEffect(() => {
+    if (waiting !== null && A?.pdf && B?.pdf) openCompare(waiting);
+  }, [waiting, A?.pdf, B?.pdf]);
+  // The figure belongs to the pair it was chosen in.
+  useEffect(() => setWaiting(null), [left, right]);
 
   const repairReq = useMemo<PairRequest | null>(() => {
     const m = repairId === null ? undefined : objMatches.find((x) => x.id === repairId);
@@ -1429,7 +1447,7 @@ export function App() {
                   onCompare={openCompare}
                   onRepair={setRepairId}
                   onPair={applyPairing}
-                  note={figError ?? (figs.some((m) => statusOf(m) === 'pending') ? 'Comparing figures in the background…' : undefined)}
+                  note={waiting !== null && !A.error && !B.error ? 'Opening the PDFs, then the figure…' : figError ?? (figs.some((m) => statusOf(m) === 'pending') ? 'Comparing figures in the background…' : undefined)}
                 />
               ) : (
                 <Progress versions={[A, B]} />
